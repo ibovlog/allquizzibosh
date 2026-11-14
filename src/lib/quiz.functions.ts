@@ -1060,6 +1060,7 @@ export const checkBlocked = createServerFn({ method: "POST" })
         student_token: tok,
         participant_id: z.string().uuid().nullable().optional(),
         access_key_id: z.string().uuid().nullable().optional(),
+        since: z.string().max(64).nullable().optional(),
       })
       .parse(input),
   )
@@ -1083,7 +1084,69 @@ export const checkBlocked = createServerFn({ method: "POST" })
         .maybeSingle();
       if (k?.blocked) blocked = true;
     }
-    return { blocked };
+    // Admin messages for this student (replaces public table reads).
+    let seat: number | null = null;
+    if (s.participantId) {
+      const { data: p } = await supabaseAdmin
+        .from("participants").select("seat_number").eq("id", s.participantId).maybeSingle();
+      seat = p?.seat_number ?? null;
+    }
+    let q = supabaseAdmin
+      .from("admin_messages")
+      .select("id, body, kind, created_at, assessment_id, seat_number")
+      .or(`assessment_id.is.null,assessment_id.eq.${s.assessmentId}`)
+      .order("created_at", { ascending: false })
+      .limit(20);
+    if (data.since) q = q.gt("created_at", data.since);
+    const { data: msgs } = await q;
+    const messages = (msgs ?? [])
+      .filter((m) => m.seat_number === null || (seat !== null && m.seat_number === seat))
+      .map((m) => ({ id: m.id, body: m.body, kind: m.kind, created_at: m.created_at }));
+    return { blocked, messages };
+  });
+
+export const lookupAssessment = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) =>
+    z.object({ name: z.string().trim().min(1).max(200) }).parse(input),
+  )
+  .handler(async ({ data }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const escaped = data.name.replace(/[\\%_]/g, (c) => "\\" + c);
+    const { data: a } = await supabaseAdmin
+      .from("assessments")
+      .select("id, name, login_mode, seat_min, seat_max, question_count, order_mode, is_open, allow_range")
+      .ilike("name", escaped)
+      .limit(1)
+      .maybeSingle();
+    if (!a) return { assessment: null, pdfNumbers: [] as number[], available: 0 };
+    if (!a.is_open) return { assessment: { ...a }, pdfNumbers: [] as number[], available: 0 };
+    const { data: qrows } = await supabaseAdmin
+      .from("questions").select("pdf_number").eq("assessment_id", a.id);
+    const pdfNumbers = (qrows ?? [])
+      .map((r) => r.pdf_number)
+      .filter((n): n is number => typeof n === "number")
+      .sort((x, y) => x - y);
+    return { assessment: a, pdfNumbers, available: qrows?.length ?? 0 };
+  });
+
+export const getQuizQuestions = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) => z.object({ student_token: tok }).parse(input))
+  .handler(async ({ data }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const s = await assertStudent(data.student_token);
+    const { data: rows, error } = await supabaseAdmin
+      .from("questions")
+      .select("id, prompt, options, position, pdf_number")
+      .eq("assessment_id", s.assessmentId)
+      .order("position", { ascending: true });
+    if (error) throw new Error("Suallar yüklənmədi.");
+    return (rows ?? []).map((q) => ({
+      id: q.id,
+      prompt: q.prompt,
+      options: Array.isArray(q.options) ? (q.options as string[]) : [],
+      position: q.position,
+      pdf_number: q.pdf_number ?? null,
+    }));
   });
 
 export const recordTabSwitch = createServerFn({ method: "POST" })

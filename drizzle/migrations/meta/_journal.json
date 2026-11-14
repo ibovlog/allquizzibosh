@@ -8,6 +8,13 @@
       "when": 1791104774955,
       "tag": "0000_anti_cheat_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1794660165077,
+      "tag": "0001_lock_public_reads",
+      "breakpoints": true
     }
   ]
 }

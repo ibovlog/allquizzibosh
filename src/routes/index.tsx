@@ -6,9 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
-import { joinQuiz } from "@/lib/quiz.functions";
+import { joinQuiz, lookupAssessment } from "@/lib/quiz.functions";
 import { getDeviceId } from "@/lib/quiz-client";
-import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -38,6 +37,7 @@ type Loaded = {
 function Index() {
   const navigate = useNavigate();
   const join = useServerFn(joinQuiz);
+  const lookup_ = useServerFn(lookupAssessment);
   const [assessmentName, setAssessmentName] = useState("");
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [seat, setSeat] = useState("");
@@ -57,11 +57,8 @@ function Index() {
     }
     setLoading(true);
     try {
-      const { data: a } = await supabase
-        .from("assessments")
-        .select("id, name, login_mode, seat_min, seat_max, question_count, order_mode, is_open, allow_range")
-        .ilike("name", assessmentName.trim())
-        .maybeSingle();
+      const res = await lookup_({ data: { name: assessmentName.trim() } });
+      const a = res.assessment;
       if (!a) {
         setError("Bu adda assessment tapılmadı.");
         return;
@@ -70,15 +67,8 @@ function Index() {
         setError("Bu assessment hazırda bağlıdır.");
         return;
       }
-      const { data: qrows } = await supabase
-        .from("questions")
-        .select("pdf_number")
-        .eq("assessment_id", a.id);
-      const available = qrows?.length ?? 0;
-      const pdfNumbers = (qrows ?? [])
-        .map((r) => r.pdf_number)
-        .filter((n): n is number => typeof n === "number")
-        .sort((x, y) => x - y);
+      const available = res.available;
+      const pdfNumbers = res.pdfNumbers;
       if (available === 0) {
         setError("Bu assessmentdə hələ sual yoxdur.");
         return;

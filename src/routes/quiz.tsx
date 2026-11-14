@@ -6,10 +6,8 @@ import { Button } from "@/components/ui/button";
 import { ExamGuard, type ExamSecurity } from "@/components/ExamGuard";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
-import { saveProgress, checkBlocked, reportProblem, finishAttempt } from "@/lib/quiz.functions";
+import { saveProgress, checkBlocked, getQuizQuestions, reportProblem, finishAttempt } from "@/lib/quiz.functions";
 import {
-  fetchQuestions,
   shuffle,
   permutation,
   applyOptionOrder,
@@ -48,6 +46,7 @@ function QuizPage() {
   const navigate = useNavigate();
   const persist = useServerFn(saveProgress);
   const pollBlocked = useServerFn(checkBlocked);
+  const loadQuestions = useServerFn(getQuizQuestions);
   const sendReport = useServerFn(reportProblem);
   const finalize = useServerFn(finishAttempt);
 
@@ -79,7 +78,7 @@ function QuizPage() {
     const cfg = JSON.parse(raw) as Config;
     setConfig(cfg);
     setAnswers(cfg.resumeAnswers ?? {});
-    fetchQuestions(cfg.assessmentId)
+    loadQuestions({ data: { student_token: cfg.studentToken } })
       .then((all) => {
         if (all.length === 0) {
           setLoadError("Hələ heç bir sual yüklənməyib. Admin PDF yükləməlidir.");
@@ -157,47 +156,11 @@ function QuizPage() {
     kick("Qaydalar pozuldu: limitdən çox pəncərə dəyişdiyiniz üçün imtahan bağlandı.");
   }, [kick]);
 
-  // Realtime: admin messages + instant block via participants table.
-  useEffect(() => {
-    if (!config) return;
-    const channel = supabase
-      .channel(`quiz-${config.assessmentId}-${config.seat ?? config.accessKey}`)
-      .on(
-        "postgres_changes",
-        { event: "INSERT", schema: "public", table: "admin_messages" },
-        (payload) => {
-          const m = payload.new as {
-            id: string; body: string; kind: string; created_at: string;
-            assessment_id: string | null; seat_number: number | null;
-          };
-          const forAssessment = m.assessment_id === null || m.assessment_id === config.assessmentId;
-          const forSeat = m.seat_number === null || m.seat_number === config.seat;
-          if (!forAssessment || !forSeat) return;
-          setMessages((prev) => [{ id: m.id, body: m.body, kind: m.kind, created_at: m.created_at }, ...prev]);
-          if (m.kind === "warning") toast.warning(m.body);
-          else toast.info(m.body);
-        },
-      )
-      .on(
-        "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "participants" },
-        (payload) => {
-          const p = payload.new as { id: string; blocked: boolean };
-          if (config.participantId && p.id === config.participantId && p.blocked) {
-            kick("Girişiniz admin tərəfindən bloklandı.");
-          }
-        },
-      )
-      .subscribe();
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [config, kick]);
-
   // Polling fallback (covers access-key logins + reliability).
   useEffect(() => {
     if (!config || finished) return;
     if (!config.participantId && !config.accessKeyId) return;
+    let since: string | null = new Date().toISOString();
     const t = setInterval(async () => {
       try {
         const res = await pollBlocked({
@@ -205,13 +168,21 @@ function QuizPage() {
             student_token: config.studentToken,
             participant_id: config.participantId,
             access_key_id: config.accessKeyId,
+            since,
           },
         });
         if (res.blocked) kick("Girişiniz admin tərəfindən bloklandı.");
+        const fresh = [...res.messages].reverse();
+        for (const m of fresh) {
+          since = m.created_at;
+          setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [m, ...prev]));
+          if (m.kind === "warning") toast.warning(m.body);
+          else toast.info(m.body);
+        }
       } catch {
         /* ignore */
       }
-    }, 4000);
+    }, 3000);
     return () => clearInterval(t);
   }, [config, finished, pollBlocked, kick]);
 
