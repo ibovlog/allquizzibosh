@@ -37,6 +37,7 @@ type Config = {
   shuffleOptions: boolean;
   attemptNumber: number;
   startedAt: string;
+  timeLimitMinutes?: number;
   security?: ExamSecurity;
 };
 
@@ -213,6 +214,27 @@ function QuizPage() {
     [questions, answers],
   );
 
+  const finishRef = useRef<() => void>(() => {});
+  const autoSubmitted = useRef(false);
+  const [now, setNow] = useState(() => Date.now());
+  const deadline = useMemo(() => {
+    if (!config?.timeLimitMinutes) return null;
+    return new Date(config.startedAt).getTime() + config.timeLimitMinutes * 60000;
+  }, [config]);
+  useEffect(() => {
+    if (!deadline || finished) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [deadline, finished]);
+  const remainingMs = deadline ? Math.max(0, deadline - now) : null;
+  useEffect(() => {
+    if (remainingMs === 0 && questions && questions.length > 0 && !finished && !autoSubmitted.current) {
+      autoSubmitted.current = true;
+      toast.warning("Vaxt bitdi — cavablarınız avtomatik göndərilir.");
+      finishRef.current();
+    }
+  }, [remainingMs, questions, finished]);
+
   async function doFinish() {
     if (!questions || !config) return;
     setConfirmOpen(false);
@@ -261,6 +283,8 @@ function QuizPage() {
     setSaving(false);
     setFinished(true);
   }
+
+  finishRef.current = () => { void doFinish(); };
 
   async function submitReport() {
     if (!config || !questions) return;
@@ -442,6 +466,11 @@ function QuizPage() {
             {config.seat ? ` · Sıra #${config.seat}` : ""}
           </span>
           <span className="text-right">
+            {remainingMs !== null && (
+              <span className={cn("mr-2 rounded-md px-2 py-0.5 font-mono text-xs font-bold", remainingMs < 60000 ? "bg-destructive/10 text-destructive" : "bg-secondary text-foreground")}>
+                ⏱ {String(Math.floor(remainingMs / 60000)).padStart(2, "0")}:{String(Math.floor((remainingMs % 60000) / 1000)).padStart(2, "0")}
+              </span>
+            )}
             {current + 1} / {questions.length}
             {q.pdf_number != null && (
               <span className="ml-2 rounded-md bg-secondary px-2 py-0.5 text-xs font-semibold text-primary">PDF #{q.pdf_number}</span>

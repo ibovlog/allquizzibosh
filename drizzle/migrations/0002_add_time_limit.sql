@@ -1,0 +1,1 @@
+ALTER TABLE public.assessments ADD COLUMN IF NOT EXISTS time_limit_minutes integer NOT NULL DEFAULT 0;

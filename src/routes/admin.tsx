@@ -6,6 +6,7 @@ import {
   FolderPlus, Users, MessageSquare, Plus, Pencil, Lock, Unlock, RotateCcw, Send,
   Check, X, KeyRound, AlertTriangle, Search, Copy, Flag,
   Crown, LayoutDashboard, GraduationCap, Settings, LogIn, UserPlus,
+  Download,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,7 +37,7 @@ type Assessment = {
   order_mode: string; is_open: boolean; login_mode: "seat" | "key" | "both";
   seat_min: number; seat_max: number; resume_after_unblock: boolean;
   shuffle_options: boolean; max_attempts: number; allow_range: boolean; created_at: string;
-  enable_dark_mode: boolean; enable_anti_cheat: boolean; max_tab_switches: number; enable_fullscreen: boolean; block_copy: boolean;
+  enable_dark_mode: boolean; enable_anti_cheat: boolean; max_tab_switches: number; enable_fullscreen: boolean; block_copy: boolean; time_limit_minutes: number;
 };
 type AdminResult = {
   id: string; assessment_id: string | null; seat_number: number; score: number;
@@ -546,7 +547,10 @@ function AdminPage() {
             ) : (
               <>
                 {aResults.length > 0 && (
-                  <div className="mb-5 flex justify-end">
+                  <div className="mb-5 flex flex-wrap justify-end gap-2">
+                    <Button variant="outline" onClick={() => exportResultsCsv(aResults, selectedAssessment.name)} className="rounded-xl">
+                      <Download className="mr-1.5 h-4 w-4" /> Excel-ə yüklə
+                    </Button>
                     <Button variant="outline" onClick={async () => { await wipeResults({ data: { token, assessment_id: selected } }); await refresh(token); toast.success("Nəticələr silindi."); }}
                       className="rounded-xl text-destructive hover:text-destructive">
                       <Trash2 className="mr-1.5 h-4 w-4" /> Nəticələri sil
@@ -569,9 +573,37 @@ function AdminPage() {
   );
 }
 
+function exportResultsCsv(rows: AdminResult[], name: string) {
+  const esc = (v: unknown) => {
+    const t = v == null ? "" : String(v);
+    return /[";\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+  };
+  const head = ["Sıra", "Giriş açarı", "Cəhd", "Düzgün", "Səhv", "Boş", "Cəmi", "Faiz", "Başladı", "Bitdi", "Müddət (dəq)"];
+  const lines = rows.map((r) => {
+    const blank = r.blank_count ?? 0;
+    const wrong = Math.max(0, r.total - r.score - blank);
+    const pct = r.total ? Math.round((r.score / r.total) * 100) : 0;
+    const st = r.started_at ? new Date(r.started_at) : null;
+    const en = new Date(r.created_at);
+    const dur = st ? Math.round((en.getTime() - st.getTime()) / 60000) : "";
+    return [r.seat_number || "", r.access_key ?? "", r.attempt_number, r.score, wrong, blank, r.total, `${pct}%`,
+      st ? st.toLocaleString("az-AZ") : "", en.toLocaleString("az-AZ"), dur].map(esc).join(";");
+  });
+  const csv = "\uFEFF" + [head.join(";"), ...lines].join("\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${name.replace(/[^\p{L}\p{N}_-]+/gu, "_")}-neticeler.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
 function AssessmentRow({ a, qCount, onSave, onToggle, onDelete }: {
   a: Assessment; qCount: number;
-  onSave: (patch: Partial<Pick<Assessment, "question_count" | "order_mode" | "login_mode" | "seat_min" | "seat_max" | "resume_after_unblock" | "shuffle_options" | "max_attempts" | "allow_range" | "enable_dark_mode" | "enable_anti_cheat" | "max_tab_switches" | "enable_fullscreen" | "block_copy">>) => void;
+  onSave: (patch: Partial<Pick<Assessment, "question_count" | "order_mode" | "login_mode" | "seat_min" | "seat_max" | "resume_after_unblock" | "shuffle_options" | "max_attempts" | "allow_range" | "enable_dark_mode" | "enable_anti_cheat" | "max_tab_switches" | "enable_fullscreen" | "block_copy" | "time_limit_minutes">>) => void;
   onToggle: () => void; onDelete: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -588,6 +620,7 @@ function AssessmentRow({ a, qCount, onSave, onToggle, onDelete }: {
   const [maxTab, setMaxTab] = useState(String(a.max_tab_switches ?? 3));
   const [fs, setFs] = useState(a.enable_fullscreen);
   const [noCopy, setNoCopy] = useState(a.block_copy);
+  const [timeLim, setTimeLim] = useState(String(a.time_limit_minutes ?? 0));
   return (
     <div className="rounded-2xl border border-border bg-card p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -597,7 +630,7 @@ function AssessmentRow({ a, qCount, onSave, onToggle, onDelete }: {
             {qCount} sual · {a.login_mode === "seat" ? "Sıra" : a.login_mode === "key" ? "Açar" : "Sıra+Açar"} ·{" "}
             {a.login_mode !== "key" && `${a.seat_min}–${a.seat_max} · `}
             {a.max_attempts === 0 ? "Limitsiz cəhd" : `${a.max_attempts} cəhd`} ·{" "}
-            {a.shuffle_options ? "Variantlar qarışıq" : "Variantlar sabit"} · {a.is_open ? "Açıq" : "Bağlı"}
+            {a.shuffle_options ? "Variantlar qarışıq" : "Variantlar sabit"} · {a.time_limit_minutes ? `${a.time_limit_minutes} dəq` : "Vaxt limitsiz"} · {a.is_open ? "Açıq" : "Bağlı"}
             {" "}· {a.allow_range ? "Aralıq seçimi açıq" : "Aralıq seçimi bağlı"}
           </p>
         </div>
@@ -611,6 +644,8 @@ function AssessmentRow({ a, qCount, onSave, onToggle, onDelete }: {
         <div className="mt-4 grid gap-3 border-t border-border pt-4 sm:grid-cols-2">
           <div className="space-y-1"><Label>Standart sual sayı</Label>
             <Input type="number" min={1} value={count} onChange={(e) => setCount(e.target.value)} className="h-10 rounded-lg" /></div>
+          <div className="space-y-1"><Label>Vaxt limiti (dəqiqə, 0 = limitsiz)</Label>
+            <Input type="number" min={0} max={1440} value={timeLim} onChange={(e) => setTimeLim(e.target.value)} className="h-10 rounded-lg" /></div>
           <div className="space-y-1"><Label>Giriş modeli</Label>
             <select value={login} onChange={(e) => setLogin(e.target.value as Assessment["login_mode"])} className="h-10 w-full rounded-lg border border-border bg-card px-3 text-sm">
               <option value="seat">Sıra nömrəsi</option><option value="key">Giriş açarı</option><option value="both">Sıra + Açar</option>
@@ -658,7 +693,7 @@ function AssessmentRow({ a, qCount, onSave, onToggle, onDelete }: {
               Kopyalama, sağ klik və ekran görüntüsünü blokla
             </label>
           </div>
-          <Button onClick={() => onSave({ question_count: parseInt(count, 10) || a.question_count, login_mode: login, seat_min: parseInt(smin, 10) || 1, seat_max: parseInt(smax, 10) || 100, resume_after_unblock: resume, shuffle_options: shuffleOpt, max_attempts: parseInt(maxAtt, 10) || 0, allow_range: allowRange, enable_dark_mode: dark, enable_anti_cheat: anti, max_tab_switches: Math.max(1, parseInt(maxTab, 10) || 3), enable_fullscreen: fs, block_copy: noCopy })}
+          <Button onClick={() => onSave({ question_count: parseInt(count, 10) || a.question_count, login_mode: login, seat_min: parseInt(smin, 10) || 1, seat_max: parseInt(smax, 10) || 100, resume_after_unblock: resume, shuffle_options: shuffleOpt, max_attempts: parseInt(maxAtt, 10) || 0, allow_range: allowRange, enable_dark_mode: dark, enable_anti_cheat: anti, max_tab_switches: Math.max(1, parseInt(maxTab, 10) || 3), enable_fullscreen: fs, block_copy: noCopy, time_limit_minutes: Math.max(0, parseInt(timeLim, 10) || 0) })}
             className="h-10 rounded-lg sm:col-span-2">Saxla</Button>
         </div>
       )}

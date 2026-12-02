@@ -15,6 +15,13 @@
       "when": 1794660165077,
       "tag": "0001_lock_public_reads",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796247767667,
+      "tag": "0002_add_time_limit",
+      "breakpoints": true
     }
   ]
 }

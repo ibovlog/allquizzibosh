@@ -180,6 +180,7 @@ function Index() {
             enableFullscreen: res.assessment.enable_fullscreen,
             blockCopy: res.assessment.block_copy,
           },
+          timeLimitMinutes: res.assessment.time_limit_minutes ?? 0,
           attemptNumber: res.attemptNumber ?? 1,
           startedAt: res.startedAt ?? new Date().toISOString(),
         }),

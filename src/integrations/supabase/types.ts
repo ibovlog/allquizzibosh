@@ -146,6 +146,7 @@ export type Database = {
           seat_max: number
           seat_min: number
           shuffle_options: boolean
+          time_limit_minutes: number
           updated_at: string
         }
         ComputedFields: never
@@ -170,6 +171,7 @@ export type Database = {
           seat_max?: number
           seat_min?: number
           shuffle_options?: boolean
+          time_limit_minutes?: number
           updated_at?: string
         }
         Update: {
@@ -193,6 +195,7 @@ export type Database = {
           seat_max?: number
           seat_min?: number
           shuffle_options?: boolean
+          time_limit_minutes?: number
           updated_at?: string
         }
         Relationships: [

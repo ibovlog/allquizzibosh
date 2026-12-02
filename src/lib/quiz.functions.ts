@@ -345,7 +345,7 @@ export const getAdminData = createServerFn({ method: "POST" })
         supabaseAdmin.from("courses").select("id, name, slug, logo_url, primary_color, login_title, login_subtitle").eq("id", courseId).maybeSingle(),
         supabaseAdmin
           .from("assessments")
-          .select("id, name, description, question_count, order_mode, is_open, login_mode, seat_min, seat_max, resume_after_unblock, shuffle_options, max_attempts, allow_range, enable_dark_mode, enable_anti_cheat, max_tab_switches, enable_fullscreen, block_copy, created_at")
+          .select("id, name, description, question_count, order_mode, is_open, login_mode, seat_min, seat_max, resume_after_unblock, shuffle_options, max_attempts, allow_range, enable_dark_mode, enable_anti_cheat, max_tab_switches, enable_fullscreen, block_copy, time_limit_minutes, created_at")
           .eq("course_id", courseId)
           .order("created_at", { ascending: false }),
         supabaseAdmin
@@ -493,6 +493,7 @@ export const updateAssessment = createServerFn({ method: "POST" })
         enable_dark_mode: z.boolean().optional(),
         enable_anti_cheat: z.boolean().optional(),
         max_tab_switches: z.number().int().min(1).max(50).optional(),
+        time_limit_minutes: z.number().int().min(0).max(1440).optional(),
         enable_fullscreen: z.boolean().optional(),
         block_copy: z.boolean().optional(),
       })
@@ -514,7 +515,7 @@ export const updateAssessment = createServerFn({ method: "POST" })
     if (data.shuffle_options !== undefined) patch.shuffle_options = data.shuffle_options;
     if (data.max_attempts !== undefined) patch.max_attempts = data.max_attempts;
     if (data.allow_range !== undefined) patch.allow_range = data.allow_range;
-    for (const k of ["enable_dark_mode", "enable_anti_cheat", "max_tab_switches", "enable_fullscreen", "block_copy"] as const) {
+    for (const k of ["enable_dark_mode", "enable_anti_cheat", "max_tab_switches", "enable_fullscreen", "block_copy", "time_limit_minutes"] as const) {
       if (data[k] !== undefined) patch[k] = data[k];
     }
     const { error } = await supabaseAdmin.from("assessments").update(patch as never).eq("id", data.id).eq("course_id", courseId);
@@ -840,7 +841,7 @@ export const joinQuiz = createServerFn({ method: "POST" })
 
     let aq = supabaseAdmin
       .from("assessments")
-      .select("id, course_id, name, question_count, order_mode, is_open, login_mode, seat_min, seat_max, shuffle_options, max_attempts, allow_range, enable_dark_mode, enable_anti_cheat, max_tab_switches, enable_fullscreen, block_copy")
+      .select("id, course_id, name, question_count, order_mode, is_open, login_mode, seat_min, seat_max, shuffle_options, max_attempts, allow_range, enable_dark_mode, enable_anti_cheat, max_tab_switches, enable_fullscreen, block_copy, time_limit_minutes")
       .ilike("name", data.assessment_name);
     if (courseFilterId) aq = aq.eq("course_id", courseFilterId);
     const { data: assessment } = await aq.maybeSingle();
@@ -1013,6 +1014,7 @@ export const joinQuiz = createServerFn({ method: "POST" })
         max_tab_switches: (assessment as { max_tab_switches?: number }).max_tab_switches ?? 3,
         enable_fullscreen: Boolean((assessment as { enable_fullscreen?: boolean }).enable_fullscreen),
         block_copy: Boolean((assessment as { block_copy?: boolean }).block_copy),
+        time_limit_minutes: (assessment as { time_limit_minutes?: number }).time_limit_minutes ?? 0,
       },
       participantId,
       accessKeyId,
