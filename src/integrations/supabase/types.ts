@@ -10,13 +10,13 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.5"
+    PostgrestVersion: "14.18"
   }
   public: {
     Tables: {
       access_keys: {
         Row: {
-          answers: Json
+          answers: NonNullable<Json>
           assessment_id: string
           attempt_count: number
           blocked: boolean
@@ -30,8 +30,9 @@ export type Database = {
           key_code: string
           tab_switch_count: number
         }
+        ComputedFields: never
         Insert: {
-          answers?: Json
+          answers?: NonNullable<Json>
           assessment_id: string
           attempt_count?: number
           blocked?: boolean
@@ -46,7 +47,7 @@ export type Database = {
           tab_switch_count?: number
         }
         Update: {
-          answers?: Json
+          answers?: NonNullable<Json>
           assessment_id?: string
           attempt_count?: number
           blocked?: boolean
@@ -87,6 +88,7 @@ export type Database = {
           kind: string
           seat_number: number | null
         }
+        ComputedFields: never
         Insert: {
           assessment_id?: string | null
           body: string
@@ -146,6 +148,7 @@ export type Database = {
           shuffle_options: boolean
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           allow_range?: boolean
           block_copy?: boolean
@@ -213,6 +216,7 @@ export type Database = {
           updated_at: string
           username: string
         }
+        ComputedFields: never
         Insert: {
           course_id: string
           created_at?: string
@@ -256,6 +260,7 @@ export type Database = {
           slug: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -285,7 +290,7 @@ export type Database = {
       participants: {
         Row: {
           access_key: string | null
-          answers: Json
+          answers: NonNullable<Json>
           assessment_id: string
           attempt_count: number
           blocked: boolean
@@ -300,9 +305,10 @@ export type Database = {
           tab_switch_count: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           access_key?: string | null
-          answers?: Json
+          answers?: NonNullable<Json>
           assessment_id: string
           attempt_count?: number
           blocked?: boolean
@@ -319,7 +325,7 @@ export type Database = {
         }
         Update: {
           access_key?: string | null
-          answers?: Json
+          answers?: NonNullable<Json>
           assessment_id?: string
           attempt_count?: number
           blocked?: boolean
@@ -365,6 +371,7 @@ export type Database = {
           seat_number: number | null
           status: string
         }
+        ComputedFields: never
         Insert: {
           access_key?: string | null
           assessment_id: string
@@ -414,6 +421,7 @@ export type Database = {
           reason: string
           status: string
         }
+        ComputedFields: never
         Insert: {
           assessment_id?: string | null
           course_id?: string | null
@@ -469,19 +477,20 @@ export type Database = {
           course_id: string | null
           created_at: string
           id: string
-          options: Json
+          options: NonNullable<Json>
           pdf_number: number | null
           position: number
           prompt: string
           source_file: string | null
         }
+        ComputedFields: never
         Insert: {
           assessment_id: string
           correct_index?: number
           course_id?: string | null
           created_at?: string
           id?: string
-          options?: Json
+          options?: NonNullable<Json>
           pdf_number?: number | null
           position?: number
           prompt: string
@@ -493,7 +502,7 @@ export type Database = {
           course_id?: string | null
           created_at?: string
           id?: string
-          options?: Json
+          options?: NonNullable<Json>
           pdf_number?: number | null
           position?: number
           prompt?: string
@@ -531,6 +540,7 @@ export type Database = {
           started_at: string | null
           total: number
         }
+        ComputedFields: never
         Insert: {
           access_key?: string | null
           assessment_id?: string | null
