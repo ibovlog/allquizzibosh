@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { earliestStartedAt, remainingExamSeconds } from "@/lib/exam-timer";
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 
@@ -635,6 +636,58 @@ export const clearQuestions = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
+// --- Validated Excel / CSV question import --------------------------------
+export const importQuestions = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) =>
+    z.object({
+      token: tok,
+      assessment_id: z.string().uuid(),
+      source_file: z.string().trim().min(1).max(255),
+      replace: z.boolean().default(false),
+      questions: z.array(z.object({
+        prompt: z.string().trim().min(1).max(4000),
+        options: z.array(z.string().trim().min(1).max(2000)).min(2).max(5),
+        correct_index: z.number().int().min(0).max(4),
+        pdf_number: z.number().int().min(1).nullable(),
+      })).min(1).max(2000),
+    }).parse(input),
+  )
+  .handler(async ({ data }) => {
+    const { requireCourse } = await import("@/lib/tenant.server");
+    const { courseId, supabaseAdmin } = await requireCourse(data.token);
+    const { data: assessment } = await supabaseAdmin
+      .from("assessments").select("id").eq("id", data.assessment_id).eq("course_id", courseId).maybeSingle();
+    if (!assessment) throw new Error("FORBIDDEN");
+    if (data.questions.some((q) => q.correct_index >= q.options.length)) {
+      throw new Error("Düzgün cavab mövcud variantlardan biri olmalıdır.");
+    }
+
+    let startPosition = 0;
+    if (data.replace) {
+      const { error } = await supabaseAdmin.from("questions").delete()
+        .eq("assessment_id", data.assessment_id).eq("course_id", courseId);
+      if (error) throw new Error(error.message);
+    } else {
+      const { data: last } = await supabaseAdmin.from("questions").select("position")
+        .eq("assessment_id", data.assessment_id).eq("course_id", courseId)
+        .order("position", { ascending: false }).limit(1).maybeSingle();
+      startPosition = (last?.position ?? -1) + 1;
+    }
+    const rows = data.questions.map((q, index) => ({
+      course_id: courseId,
+      assessment_id: data.assessment_id,
+      prompt: q.prompt,
+      options: q.options,
+      correct_index: q.correct_index,
+      pdf_number: q.pdf_number,
+      position: startPosition + index,
+      source_file: data.source_file,
+    }));
+    const { error } = await supabaseAdmin.from("questions").insert(rows as never);
+    if (error) throw new Error(error.message);
+    return { ok: true, count: rows.length };
+  });
+
 // --- Clear results ---------------------------------------------------------
 export const clearResults = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => z.object({ token: tok, assessment_id: z.string().uuid().optional() }).parse(input))
@@ -663,6 +716,7 @@ export const setParticipantBlocked = createServerFn({ method: "POST" })
     if (!data.blocked && data.resume === false) {
       patch.current_index = 0;
       patch.answers = {};
+      patch.timer_started_at = null;
     }
     const { error } = await supabaseAdmin.from("participants").update(patch as never).eq("id", data.id).eq("course_id", courseId);
     if (error) throw new Error(error.message);
@@ -676,7 +730,7 @@ export const resetParticipant = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { requireCourse } = await import("@/lib/tenant.server");
     const { courseId, supabaseAdmin } = await requireCourse(data.token);
-    const patch: Record<string, unknown> = { device_id: null, blocked: false, current_index: 0, answers: {}, tab_switch_count: 0, cheat_terminated: false };
+    const patch: Record<string, unknown> = { device_id: null, blocked: false, current_index: 0, answers: {}, tab_switch_count: 0, cheat_terminated: false, timer_started_at: null };
     if (data.new_seat !== undefined) patch.seat_number = data.new_seat;
     const { error } = await supabaseAdmin.from("participants").update(patch as never).eq("id", data.id).eq("course_id", courseId);
     if (error) {
@@ -750,6 +804,7 @@ export const setAccessKeyBlocked = createServerFn({ method: "POST" })
     if (!data.blocked && data.resume === false) {
       patch.current_index = 0;
       patch.answers = {};
+      patch.timer_started_at = null;
     }
     const { error } = await supabaseAdmin.from("access_keys").update(patch as never).eq("id", data.id).eq("course_id", courseId);
     if (error) throw new Error(error.message);
@@ -763,7 +818,7 @@ export const resetAccessKey = createServerFn({ method: "POST" })
     const { courseId, supabaseAdmin } = await requireCourse(data.token);
     const { error } = await supabaseAdmin
       .from("access_keys")
-      .update({ device_id: null, blocked: false, current_index: 0, answers: {}, tab_switch_count: 0, cheat_terminated: false } as never)
+      .update({ device_id: null, blocked: false, current_index: 0, answers: {}, tab_switch_count: 0, cheat_terminated: false, timer_started_at: null } as never)
       .eq("id", data.id)
       .eq("course_id", courseId);
     if (error) throw new Error(error.message);
@@ -865,6 +920,9 @@ export const joinQuiz = createServerFn({ method: "POST" })
 
     const maxAttempts = (assessment as { max_attempts?: number }).max_attempts ?? 0;
     const shuffleOptions = (assessment as { shuffle_options?: boolean }).shuffle_options ?? true;
+    const requestStartedAt = new Date().toISOString();
+    let participantStartedAt: string | null = null;
+    let accessKeyStartedAt: string | null = null;
 
     const { data: devSeats } = await supabaseAdmin
       .from("participants")
@@ -909,7 +967,7 @@ export const joinQuiz = createServerFn({ method: "POST" })
       }
       const { data: existing } = await supabaseAdmin
         .from("participants")
-        .select("id, device_id, blocked, current_index, answers, completed, attempt_count")
+        .select("id, device_id, blocked, current_index, answers, completed, attempt_count, timer_started_at")
         .eq("assessment_id", assessment.id)
         .eq("seat_number", seat)
         .maybeSingle();
@@ -930,11 +988,16 @@ export const joinQuiz = createServerFn({ method: "POST" })
           }
           await supabaseAdmin
             .from("participants")
-            .update({ completed: false, current_index: 0, answers: {} } as never)
+            .update({ completed: false, current_index: 0, answers: {}, timer_started_at: requestStartedAt } as never)
             .eq("id", existing.id);
+          participantStartedAt = requestStartedAt;
           resumeIndex = 0;
           resumeAnswers = {};
         } else {
+          participantStartedAt = existing.timer_started_at ?? requestStartedAt;
+          if (!existing.timer_started_at) {
+            await supabaseAdmin.from("participants").update({ timer_started_at: requestStartedAt } as never).eq("id", existing.id);
+          }
           resumeIndex = existing.current_index ?? 0;
           resumeAnswers = (existing.answers as Record<string, number>) ?? {};
         }
@@ -948,6 +1011,7 @@ export const joinQuiz = createServerFn({ method: "POST" })
             seat_number: seat,
             access_key: data.access_key ?? null,
             device_id: data.device_id,
+            timer_started_at: requestStartedAt,
           } as never)
           .select("id")
           .single();
@@ -957,6 +1021,7 @@ export const joinQuiz = createServerFn({ method: "POST" })
           throw new Error(error.message);
         }
         participantId = ins.id;
+        participantStartedAt = requestStartedAt;
       }
     }
 
@@ -965,7 +1030,7 @@ export const joinQuiz = createServerFn({ method: "POST" })
       const code = (data.access_key as string).trim();
       const { data: keyRow } = await supabaseAdmin
         .from("access_keys")
-        .select("id, device_id, blocked, current_index, answers, completed, attempt_count")
+        .select("id, device_id, blocked, current_index, answers, completed, attempt_count, timer_started_at")
         .eq("assessment_id", assessment.id)
         .ilike("key_code", code)
         .maybeSingle();
@@ -986,18 +1051,31 @@ export const joinQuiz = createServerFn({ method: "POST" })
         }
         await supabaseAdmin
           .from("access_keys")
-          .update({ completed: false, current_index: 0, answers: {} } as never)
+          .update({ completed: false, current_index: 0, answers: {}, timer_started_at: requestStartedAt } as never)
           .eq("id", keyRow.id);
+        accessKeyStartedAt = requestStartedAt;
         if (!needSeat) {
           resumeIndex = 0;
           resumeAnswers = {};
         }
-      } else if (!needSeat) {
-        resumeIndex = keyRow.current_index ?? 0;
-        resumeAnswers = (keyRow.answers as Record<string, number>) ?? {};
+      } else {
+        accessKeyStartedAt = keyRow.timer_started_at ?? requestStartedAt;
+        if (!keyRow.timer_started_at) {
+          await supabaseAdmin.from("access_keys").update({ timer_started_at: requestStartedAt } as never).eq("id", keyRow.id);
+        }
+        if (!needSeat) {
+          resumeIndex = keyRow.current_index ?? 0;
+          resumeAnswers = (keyRow.answers as Record<string, number>) ?? {};
+        }
       }
       if (!needSeat) attemptNumber = kUsed + 1;
     }
+
+    const timerStartedAt = earliestStartedAt([participantStartedAt, accessKeyStartedAt]) ?? requestStartedAt;
+    const syncUpdates: PromiseLike<unknown>[] = [];
+    if (participantId) syncUpdates.push(supabaseAdmin.from("participants").update({ timer_started_at: timerStartedAt } as never).eq("id", participantId));
+    if (accessKeyId) syncUpdates.push(supabaseAdmin.from("access_keys").update({ timer_started_at: timerStartedAt } as never).eq("id", accessKeyId));
+    await Promise.all(syncUpdates);
 
     return {
       ok: true as const,
@@ -1026,7 +1104,9 @@ export const joinQuiz = createServerFn({ method: "POST" })
       resumeIndex,
       resumeAnswers,
       attemptNumber,
-      startedAt: new Date().toISOString(),
+      startedAt: timerStartedAt,
+      serverNow: new Date().toISOString(),
+      remainingSeconds: remainingExamSeconds(timerStartedAt, (assessment as { time_limit_minutes?: number }).time_limit_minutes ?? 0),
     };
   });
 
@@ -1069,30 +1149,23 @@ export const checkBlocked = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const s = await assertStudent(data.student_token, data.participant_id, data.access_key_id);
-    let blocked = false;
-    if (s.participantId) {
-      const { data: p } = await supabaseAdmin
-        .from("participants")
-        .select("blocked")
-        .eq("id", s.participantId)
-        .maybeSingle();
-      if (p?.blocked) blocked = true;
-    }
-    if (s.accessKeyId) {
-      const { data: k } = await supabaseAdmin
-        .from("access_keys")
-        .select("blocked")
-        .eq("id", s.accessKeyId)
-        .maybeSingle();
-      if (k?.blocked) blocked = true;
-    }
+    const [participantResult, keyResult, assessmentResult] = await Promise.all([
+      s.participantId
+        ? supabaseAdmin.from("participants").select("blocked, timer_started_at, seat_number").eq("id", s.participantId).maybeSingle()
+        : Promise.resolve({ data: null }),
+      s.accessKeyId
+        ? supabaseAdmin.from("access_keys").select("blocked, timer_started_at").eq("id", s.accessKeyId).maybeSingle()
+        : Promise.resolve({ data: null }),
+      supabaseAdmin.from("assessments").select("time_limit_minutes").eq("id", s.assessmentId).maybeSingle(),
+    ]);
+    const participant = participantResult.data;
+    const key = keyResult.data;
+    const blocked = Boolean(participant?.blocked || key?.blocked);
+    const startedAt = earliestStartedAt([participant?.timer_started_at, key?.timer_started_at]);
+    const remainingSeconds = remainingExamSeconds(startedAt, assessmentResult.data?.time_limit_minutes ?? 0);
+
     // Admin messages for this student (replaces public table reads).
-    let seat: number | null = null;
-    if (s.participantId) {
-      const { data: p } = await supabaseAdmin
-        .from("participants").select("seat_number").eq("id", s.participantId).maybeSingle();
-      seat = p?.seat_number ?? null;
-    }
+    const seat = participant && "seat_number" in participant ? participant.seat_number : null;
     let q = supabaseAdmin
       .from("admin_messages")
       .select("id, body, kind, created_at, assessment_id, seat_number")
@@ -1104,7 +1177,7 @@ export const checkBlocked = createServerFn({ method: "POST" })
     const messages = (msgs ?? [])
       .filter((m) => m.seat_number === null || (seat !== null && m.seat_number === seat))
       .map((m) => ({ id: m.id, body: m.body, kind: m.kind, created_at: m.created_at }));
-    return { blocked, messages };
+    return { blocked, messages, remaining_seconds: remainingSeconds, server_now: new Date().toISOString() };
   });
 
 export const lookupAssessment = createServerFn({ method: "POST" })
@@ -1312,6 +1385,11 @@ export const finishAttempt = createServerFn({ method: "POST" })
     );
     const { data: a } = await supabaseAdmin.from("assessments").select("course_id").eq("id", data.assessment_id).maybeSingle();
     const courseId = (a as { course_id?: string } | null)?.course_id ?? null;
+    const [participantTimer, keyTimer] = await Promise.all([
+      s.participantId ? supabaseAdmin.from("participants").select("timer_started_at").eq("id", s.participantId).maybeSingle() : Promise.resolve({ data: null }),
+      s.accessKeyId ? supabaseAdmin.from("access_keys").select("timer_started_at").eq("id", s.accessKeyId).maybeSingle() : Promise.resolve({ data: null }),
+    ]);
+    const serverStartedAt = earliestStartedAt([participantTimer.data?.timer_started_at, keyTimer.data?.timer_started_at]);
 
     const ids = data.answers.map((a2) => a2.question_id);
     const chosenMap = new Map(data.answers.map((a2) => [a2.question_id, a2.chosen]));
@@ -1342,7 +1420,7 @@ export const finishAttempt = createServerFn({ method: "POST" })
       total,
       blank_count,
       attempt_number: data.attempt_number,
-      started_at: data.started_at ?? null,
+      started_at: serverStartedAt,
       details: details as never,
     } as never);
     if (error) throw new Error(error.message);

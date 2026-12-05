@@ -7,6 +7,7 @@ import { ExamGuard, type ExamSecurity } from "@/components/ExamGuard";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { saveProgress, checkBlocked, getQuizQuestions, reportProblem, finishAttempt } from "@/lib/quiz.functions";
+import { remainingExamSeconds } from "@/lib/exam-timer";
 import {
   shuffle,
   permutation,
@@ -16,7 +17,14 @@ import {
 } from "@/lib/quiz-client";
 
 export const Route = createFileRoute("/quiz")({
-  head: () => ({ meta: [{ title: "Test — AI Quiz" }] }),
+  head: () => ({ meta: [
+    { title: "İmtahan — quizapp-byibosh" },
+    { name: "description", content: "Sualları cavablandırın, qalan vaxtı izləyin və imtahan nəticənizi görün." },
+    { property: "og:title", content: "İmtahan — quizapp-byibosh" },
+    { property: "og:description", content: "Təhlükəsiz onlayn imtahan və ətraflı nəticələr." },
+    { property: "og:type", content: "website" },
+    { name: "twitter:card", content: "summary" },
+  ] }),
   component: QuizPage,
 });
 
@@ -37,6 +45,8 @@ type Config = {
   shuffleOptions: boolean;
   attemptNumber: number;
   startedAt: string;
+  serverNow?: string;
+  remainingSeconds?: number | null;
   timeLimitMinutes?: number;
   security?: ExamSecurity;
 };
@@ -173,6 +183,7 @@ function QuizPage() {
           },
         });
         if (res.blocked) kick("Girişiniz admin tərəfindən bloklandı.");
+        if (res.remaining_seconds !== null) setDeadline(Date.now() + res.remaining_seconds * 1000);
         const fresh = [...res.messages].reverse();
         for (const m of fresh) {
           since = m.created_at;
@@ -217,9 +228,12 @@ function QuizPage() {
   const finishRef = useRef<() => void>(() => {});
   const autoSubmitted = useRef(false);
   const [now, setNow] = useState(() => Date.now());
-  const deadline = useMemo(() => {
-    if (!config?.timeLimitMinutes) return null;
-    return new Date(config.startedAt).getTime() + config.timeLimitMinutes * 60000;
+  const [deadline, setDeadline] = useState<number | null>(null);
+  useEffect(() => {
+    if (!config?.timeLimitMinutes) { setDeadline(null); return; }
+    const serverTime = config.serverNow ? new Date(config.serverNow) : new Date();
+    const remaining = config.remainingSeconds ?? remainingExamSeconds(config.startedAt, config.timeLimitMinutes, serverTime);
+    setDeadline(remaining === null ? null : Date.now() + remaining * 1000);
   }, [config]);
   useEffect(() => {
     if (!deadline || finished) return;

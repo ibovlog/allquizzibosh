@@ -29,6 +29,7 @@ export type Database = {
           id: string
           key_code: string
           tab_switch_count: number
+          timer_started_at: string | null
         }
         ComputedFields: never
         Insert: {
@@ -45,6 +46,7 @@ export type Database = {
           id?: string
           key_code: string
           tab_switch_count?: number
+          timer_started_at?: string | null
         }
         Update: {
           answers?: NonNullable<Json>
@@ -60,6 +62,7 @@ export type Database = {
           id?: string
           key_code?: string
           tab_switch_count?: number
+          timer_started_at?: string | null
         }
         Relationships: [
           {
@@ -306,6 +309,7 @@ export type Database = {
           id: string
           seat_number: number
           tab_switch_count: number
+          timer_started_at: string | null
           updated_at: string
         }
         ComputedFields: never
@@ -324,6 +328,7 @@ export type Database = {
           id?: string
           seat_number: number
           tab_switch_count?: number
+          timer_started_at?: string | null
           updated_at?: string
         }
         Update: {
@@ -341,6 +346,7 @@ export type Database = {
           id?: string
           seat_number?: number
           tab_switch_count?: number
+          timer_started_at?: string | null
           updated_at?: string
         }
         Relationships: [

@@ -6,7 +6,7 @@ import {
   FolderPlus, Users, MessageSquare, Plus, Pencil, Lock, Unlock, RotateCcw, Send,
   Check, X, KeyRound, AlertTriangle, Search, Copy, Flag,
   Crown, LayoutDashboard, GraduationCap, Settings, LogIn, UserPlus,
-  Download,
+  Download, FileSpreadsheet,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
-  adminLogin, getAdminData, extractQuiz, clearQuestions, clearResults,
+  adminLogin, getAdminData, extractQuiz, importQuestions, clearQuestions, clearResults,
   createAssessment, updateAssessment, deleteAssessment, saveQuestion, deleteQuestion,
   setParticipantBlocked, resetParticipant, deleteParticipant, sendMessage,
   createAccessKeys, setAccessKeyBlocked, resetAccessKey, deleteAccessKey,
@@ -26,9 +26,17 @@ import {
 } from "@/lib/quiz.functions";
 import { docxToText } from "@/lib/quiz-client";
 import { pdfToImages } from "@/lib/pdf-to-images";
+import { downloadQuestionTemplate, parseQuestionFile, type QuestionImportResult } from "@/lib/question-import";
 
 export const Route = createFileRoute("/admin")({
-  head: () => ({ meta: [{ title: "Admin — AI Quiz" }] }),
+  head: () => ({ meta: [
+    { title: "Admin paneli — quizapp-byibosh" },
+    { name: "description", content: "Assessmentləri, sualları, iştirakçıları və imtahan nəticələrini idarə edin." },
+    { property: "og:title", content: "Admin paneli — quizapp-byibosh" },
+    { property: "og:description", content: "Kurs və imtahanların tam idarəetmə paneli." },
+    { property: "og:type", content: "website" },
+    { name: "twitter:card", content: "summary" },
+  ] }),
   component: AdminPage,
 });
 
@@ -476,6 +484,8 @@ function AdminPage() {
                   </label>
                 </div>
 
+                <SpreadsheetImporter assessmentId={selected} token={token} existingCount={aQuestions.length} refresh={() => refresh(token)} />
+
                 <QuestionsEditor assessmentId={selected} questions={aQuestions} token={token}
                   onSave={storeQuestion} onDelete={removeQuestion} onClear={wipeQuestions} refresh={() => refresh(token)} />
               </div>
@@ -695,6 +705,110 @@ function AssessmentRow({ a, qCount, onSave, onToggle, onDelete }: {
           </div>
           <Button onClick={() => onSave({ question_count: parseInt(count, 10) || a.question_count, login_mode: login, seat_min: parseInt(smin, 10) || 1, seat_max: parseInt(smax, 10) || 100, resume_after_unblock: resume, shuffle_options: shuffleOpt, max_attempts: parseInt(maxAtt, 10) || 0, allow_range: allowRange, enable_dark_mode: dark, enable_anti_cheat: anti, max_tab_switches: Math.max(1, parseInt(maxTab, 10) || 3), enable_fullscreen: fs, block_copy: noCopy, time_limit_minutes: Math.max(0, parseInt(timeLim, 10) || 0) })}
             className="h-10 rounded-lg sm:col-span-2">Saxla</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SpreadsheetImporter({ assessmentId, token, existingCount, refresh }: {
+  assessmentId: string; token: string; existingCount: number; refresh: () => Promise<void>;
+}) {
+  const runImport = useServerFn(importQuestions);
+  const [result, setResult] = useState<QuestionImportResult | null>(null);
+  const [fileName, setFileName] = useState("");
+  const [replace, setReplace] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+
+  async function selectFile(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setReading(true);
+    setFileName(file.name);
+    const parsed = await parseQuestionFile(file);
+    setResult(parsed);
+    setReading(false);
+    if (parsed.errors.length > 0) toast.error("Faylda düzəldilməli sətirlər var.");
+    else toast.success(`${parsed.questions.length} sual hazırdır.`);
+  }
+
+  async function submit() {
+    if (!result || result.questions.length === 0 || result.errors.length > 0) return;
+    if (replace && existingCount > 0 && !confirm(`${existingCount} mövcud sual silinib ${result.questions.length} yeni sualla əvəz olunacaq. Davam edilsin?`)) return;
+    setSaving(true);
+    try {
+      const response = await runImport({ data: {
+        token, assessment_id: assessmentId, source_file: fileName, replace, questions: result.questions,
+      } });
+      await refresh();
+      toast.success(`${response.count} sual bazaya əlavə olundu.`);
+      setResult(null);
+      setFileName("");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Suallar yüklənmədi.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="rounded-3xl border border-border bg-card p-6" style={{ boxShadow: "var(--shadow-soft)" }}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="flex items-center gap-2 text-base font-semibold text-foreground"><FileSpreadsheet className="h-5 w-5 text-primary" /> Excel / CSV ilə yüklə</h3>
+          <p className="mt-1 text-sm text-muted-foreground">AI olmadan, şablondakı sualları dəqiq və dərhal əlavə edin.</p>
+        </div>
+        <Button variant="outline" size="sm" disabled={downloading} className="rounded-lg" onClick={async () => {
+          setDownloading(true);
+          try { await downloadQuestionTemplate(); } catch { toast.error("Şablon endirilə bilmədi."); } finally { setDownloading(false); }
+        }}>
+          {downloading ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Download className="mr-1.5 h-4 w-4" />} Nümunə şablonu endir
+        </Button>
+      </div>
+
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <label className={cn("flex cursor-pointer items-center justify-center rounded-xl border-2 border-dashed border-border px-4 py-5 text-center text-sm font-medium text-foreground hover:border-primary/50", (reading || saving) && "pointer-events-none opacity-60")}>
+          <input type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" className="hidden" onChange={selectFile} disabled={reading || saving} />
+          {reading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Upload className="mr-2 h-4 w-4 text-primary" />}
+          {reading ? "Fayl oxunur…" : fileName || ".xlsx və ya .csv seç"}
+        </label>
+        <select value={replace ? "replace" : "append"} onChange={(event) => setReplace(event.target.value === "replace")} className="h-11 rounded-xl border border-border bg-card px-3 text-sm text-foreground">
+          <option value="append">Mövcud sualların ardına əlavə et</option>
+          <option value="replace">Köhnə sualları əvəz et</option>
+        </select>
+      </div>
+
+      {result && (
+        <div className="mt-4 rounded-2xl border border-border bg-background p-4">
+          {result.errors.length > 0 ? (
+            <div className="space-y-1.5 text-sm text-destructive">
+              <p className="font-semibold">Yükləmə üçün bu xətaları düzəldin:</p>
+              {result.errors.slice(0, 12).map((error) => <p key={error}>• {error}</p>)}
+              {result.errors.length > 12 && <p>… və daha {result.errors.length - 12} xəta</p>}
+            </div>
+          ) : (
+            <>
+              <p className="text-sm font-semibold text-success">{result.questions.length} sual yoxlamadan keçdi</p>
+              <div className="mt-3 space-y-2">
+                {result.questions.slice(0, 5).map((question, index) => (
+                  <p key={`${question.pdf_number ?? "x"}-${index}`} className="truncate text-sm text-muted-foreground">
+                    {index + 1}. {question.prompt} <span className="font-medium text-success">(Cavab: {String.fromCharCode(65 + question.correct_index)})</span>
+                  </p>
+                ))}
+                {result.questions.length > 5 && <p className="text-xs text-muted-foreground">… və daha {result.questions.length - 5} sual</p>}
+              </div>
+            </>
+          )}
+          <div className="mt-4 flex gap-2">
+            <Button onClick={submit} disabled={saving || result.errors.length > 0 || result.questions.length === 0} className="rounded-xl">
+              {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}
+              {replace ? "Sualları əvəz et" : "Sualları əlavə et"}
+            </Button>
+            <Button variant="outline" onClick={() => { setResult(null); setFileName(""); }} className="rounded-xl">Ləğv et</Button>
+          </div>
         </div>
       )}
     </div>

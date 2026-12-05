@@ -16,6 +16,8 @@ export const Route = createFileRoute("/")({
       { name: "description", content: "PDF və ya Word yükləyin, süni intellekt onu avtomatik test formatına çevirsin. Assessment adı və giriş məlumatınızı daxil edib testə başlayın." },
       { property: "og:title", content: "quizapp-byibosh" },
       { property: "og:description", content: "PDF/Word-dən süni intellektlə yaradılan testlər." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
     ],
   }),
   component: Index,
@@ -182,7 +184,9 @@ function Index() {
           },
           timeLimitMinutes: res.assessment.time_limit_minutes ?? 0,
           attemptNumber: res.attemptNumber ?? 1,
-          startedAt: res.startedAt ?? new Date().toISOString(),
+          startedAt: res.startedAt,
+          serverNow: res.serverNow,
+          remainingSeconds: res.remainingSeconds,
         }),
       );
       sessionStorage.removeItem("quizOrder");
