@@ -211,6 +211,146 @@ export type Database = {
           },
         ]
       }
+      code_submissions: {
+        Row: {
+          access_key: string | null
+          access_key_id: string | null
+          assessment_id: string
+          course_id: string | null
+          created_at: string
+          id: string
+          mode: string
+          participant_id: string | null
+          passed_tests: number
+          question_id: string
+          results: NonNullable<Json>
+          score_percent: number
+          seat_number: number
+          source_code: string
+          total_tests: number
+        }
+        ComputedFields: never
+        Insert: {
+          access_key?: string | null
+          access_key_id?: string | null
+          assessment_id: string
+          course_id?: string | null
+          created_at?: string
+          id?: string
+          mode: string
+          participant_id?: string | null
+          passed_tests?: number
+          question_id: string
+          results?: NonNullable<Json>
+          score_percent?: number
+          seat_number?: number
+          source_code: string
+          total_tests?: number
+        }
+        Update: {
+          access_key?: string | null
+          access_key_id?: string | null
+          assessment_id?: string
+          course_id?: string | null
+          created_at?: string
+          id?: string
+          mode?: string
+          participant_id?: string | null
+          passed_tests?: number
+          question_id?: string
+          results?: NonNullable<Json>
+          score_percent?: number
+          seat_number?: number
+          source_code?: string
+          total_tests?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "code_submissions_access_key_id_fkey"
+            columns: ["access_key_id"]
+            isOneToOne: false
+            referencedRelation: "access_keys"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "code_submissions_assessment_id_fkey"
+            columns: ["assessment_id"]
+            isOneToOne: false
+            referencedRelation: "assessments"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "code_submissions_course_id_fkey"
+            columns: ["course_id"]
+            isOneToOne: false
+            referencedRelation: "courses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "code_submissions_participant_id_fkey"
+            columns: ["participant_id"]
+            isOneToOne: false
+            referencedRelation: "participants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "code_submissions_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: false
+            referencedRelation: "questions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      coding_test_cases: {
+        Row: {
+          course_id: string | null
+          created_at: string
+          expected_output: string
+          id: string
+          input: string
+          is_hidden: boolean
+          position: number
+          question_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          course_id?: string | null
+          created_at?: string
+          expected_output?: string
+          id?: string
+          input?: string
+          is_hidden?: boolean
+          position?: number
+          question_id: string
+        }
+        Update: {
+          course_id?: string | null
+          created_at?: string
+          expected_output?: string
+          id?: string
+          input?: string
+          is_hidden?: boolean
+          position?: number
+          question_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "coding_test_cases_course_id_fkey"
+            columns: ["course_id"]
+            isOneToOne: false
+            referencedRelation: "courses"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "coding_test_cases_question_id_fkey"
+            columns: ["question_id"]
+            isOneToOne: false
+            referencedRelation: "questions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       course_admins: {
         Row: {
           course_id: string
@@ -485,12 +625,16 @@ export type Database = {
           correct_index: number
           course_id: string | null
           created_at: string
+          execution_timeout_ms: number
           id: string
           options: NonNullable<Json>
           pdf_number: number | null
           position: number
+          programming_language: string | null
           prompt: string
+          question_type: string
           source_file: string | null
+          starter_code: string | null
         }
         ComputedFields: never
         Insert: {
@@ -498,24 +642,32 @@ export type Database = {
           correct_index?: number
           course_id?: string | null
           created_at?: string
+          execution_timeout_ms?: number
           id?: string
           options?: NonNullable<Json>
           pdf_number?: number | null
           position?: number
+          programming_language?: string | null
           prompt: string
+          question_type?: string
           source_file?: string | null
+          starter_code?: string | null
         }
         Update: {
           assessment_id?: string
           correct_index?: number
           course_id?: string | null
           created_at?: string
+          execution_timeout_ms?: number
           id?: string
           options?: NonNullable<Json>
           pdf_number?: number | null
           position?: number
+          programming_language?: string | null
           prompt?: string
+          question_type?: string
           source_file?: string | null
+          starter_code?: string | null
         }
         Relationships: [
           {
@@ -543,6 +695,7 @@ export type Database = {
           course_id: string | null
           created_at: string
           details: Json | null
+          earned_score: number | null
           id: string
           score: number
           seat_number: number
@@ -558,6 +711,7 @@ export type Database = {
           course_id?: string | null
           created_at?: string
           details?: Json | null
+          earned_score?: number | null
           id?: string
           score: number
           seat_number: number
@@ -572,6 +726,7 @@ export type Database = {
           course_id?: string | null
           created_at?: string
           details?: Json | null
+          earned_score?: number | null
           id?: string
           score?: number
           seat_number?: number
