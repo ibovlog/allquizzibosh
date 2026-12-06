@@ -151,7 +151,7 @@ function QuizPage() {
         setCurrent(Math.min(cfg.resumeIndex ?? 0, Math.max(0, ordered.length - 1)));
       })
       .catch(() => setLoadError("Suallar yüklənərkən xəta baş verdi."));
-  }, [navigate]);
+  }, [navigate, loadQuestions]);
 
   const kick = useCallback(
     (reason: string) => {

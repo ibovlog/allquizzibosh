@@ -10,7 +10,12 @@ export function remainingExamSeconds(
 }
 
 export function earliestStartedAt(values: Array<string | null | undefined>): string | null {
-  const valid = values.filter((value): value is string => Boolean(value) && Number.isFinite(new Date(value as string).getTime()));
+  const valid = values.filter(
+    (value): value is string =>
+      Boolean(value) && Number.isFinite(new Date(value as string).getTime()),
+  );
   if (valid.length === 0) return null;
-  return valid.reduce((earliest, value) => new Date(value).getTime() < new Date(earliest).getTime() ? value : earliest);
+  return valid.reduce((earliest, value) =>
+    new Date(value).getTime() < new Date(earliest).getTime() ? value : earliest,
+  );
 }

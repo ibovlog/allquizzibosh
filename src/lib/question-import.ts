@@ -52,9 +52,20 @@ export function parseQuestionRows(input: unknown[][]): QuestionImportResult {
   if (headerIndex < 0) return { questions: [], errors: ["Fayl boşdur."] };
 
   const headers = (rows[headerIndex] ?? []).map(normalizeHeader);
-  const numberCol = findColumn(headers, ["sual nomresi", "sual no", "nomre", "no", "question number"]);
+  const numberCol = findColumn(headers, [
+    "sual nomresi",
+    "sual no",
+    "nomre",
+    "no",
+    "question number",
+  ]);
   const promptCol = findColumn(headers, ["sual metni", "sual", "question", "question text"]);
-  const correctCol = findColumn(headers, ["duzgun cavab", "dogru cavab", "correct", "correct answer"]);
+  const correctCol = findColumn(headers, [
+    "duzgun cavab",
+    "dogru cavab",
+    "correct",
+    "correct answer",
+  ]);
   const optionCols = ["a", "b", "c", "d", "e"].map((letter) =>
     findColumn(headers, [`variant ${letter}`, letter, `option ${letter}`, `cavab ${letter}`]),
   );
@@ -66,7 +77,10 @@ export function parseQuestionRows(input: unknown[][]): QuestionImportResult {
     if (column < 0) missing.push(`Variant ${String.fromCharCode(65 + index)}`);
   });
   if (missing.length > 0) {
-    return { questions: [], errors: [`Çatışmayan sütunlar: ${missing.join(", ")}. Nümunə şablonu endirib istifadə edin.`] };
+    return {
+      questions: [],
+      errors: [`Çatışmayan sütunlar: ${missing.join(", ")}. Nümunə şablonu endirib istifadə edin.`],
+    };
   }
 
   const questions: ImportedQuestion[] = [];
@@ -91,15 +105,21 @@ export function parseQuestionRows(input: unknown[][]): QuestionImportResult {
     }
     const firstEmpty = rawOptions.findIndex((option) => !option);
     if (firstEmpty >= 0 && rawOptions.slice(firstEmpty).some(Boolean)) {
-      errors.push(`Sətir ${sheetRow}: variantlar aralıqsız doldurulmalıdır (boş variantdan sonra dolu variant var).`);
+      errors.push(
+        `Sətir ${sheetRow}: variantlar aralıqsız doldurulmalıdır (boş variantdan sonra dolu variant var).`,
+      );
       return;
     }
     const options = rawOptions.filter(Boolean);
-    const answerMatch = correctRaw.toLocaleUpperCase("az-AZ").match(/^(?:VARIANT\s+)?([A-E])(?:[.)])?$/);
+    const answerMatch = correctRaw
+      .toLocaleUpperCase("az-AZ")
+      .match(/^(?:VARIANT\s+)?([A-E])(?:[.)])?$/);
     const numericAnswer = /^[1-5]$/.test(correctRaw) ? Number(correctRaw) - 1 : -1;
     const correctIndex = answerMatch ? (answerMatch[1] ?? "A").charCodeAt(0) - 65 : numericAnswer;
     if (correctIndex < 0 || correctIndex >= options.length) {
-      errors.push(`Sətir ${sheetRow}: düzgün cavab doldurulmuş variantın hərfi olmalıdır (məs. A, B, C).`);
+      errors.push(
+        `Sətir ${sheetRow}: düzgün cavab doldurulmuş variantın hərfi olmalıdır (məs. A, B, C).`,
+      );
       return;
     }
 
@@ -121,7 +141,8 @@ export function parseQuestionRows(input: unknown[][]): QuestionImportResult {
     questions.push({ prompt, options, correct_index: correctIndex, pdf_number: pdfNumber });
   });
 
-  if (questions.length === 0 && errors.length === 0) errors.push("Şablonda heç bir sual sətri yoxdur.");
+  if (questions.length === 0 && errors.length === 0)
+    errors.push("Şablonda heç bir sual sətri yoxdur.");
   if (questions.length > 2000) errors.push("Bir faylda ən çox 2000 sual ola bilər.");
   return { questions, errors };
 }
@@ -130,9 +151,14 @@ export function parseCsvRows(text: string): unknown[][] {
   const source = text.replace(/^\uFEFF/, "");
   const firstLine = source.split(/\r?\n/, 1)[0] ?? "";
   const delimiters = [";", ",", "\t"];
-  const delimiter = delimiters.reduce((best, candidate) =>
-    candidate.split("").length > 0 && firstLine.split(candidate).length > firstLine.split(best).length ? candidate : best,
-  ";");
+  const delimiter = delimiters.reduce(
+    (best, candidate) =>
+      candidate.split("").length > 0 &&
+      firstLine.split(candidate).length > firstLine.split(best).length
+        ? candidate
+        : best,
+    ";",
+  );
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
@@ -172,7 +198,8 @@ export function parseCsvRows(text: string): unknown[][] {
 }
 
 export async function parseQuestionFile(file: File): Promise<QuestionImportResult> {
-  if (file.size > 10 * 1024 * 1024) return { questions: [], errors: ["Faylın ölçüsü 10 MB-dan çox ola bilməz."] };
+  if (file.size > 10 * 1024 * 1024)
+    return { questions: [], errors: ["Faylın ölçüsü 10 MB-dan çox ola bilməz."] };
   const name = file.name.toLocaleLowerCase("az-AZ");
   try {
     if (name.endsWith(".xlsx")) {
@@ -183,7 +210,10 @@ export async function parseQuestionFile(file: File): Promise<QuestionImportResul
     if (name.endsWith(".csv")) return parseQuestionRows(parseCsvRows(await file.text()));
     return { questions: [], errors: ["Yalnız .xlsx və ya .csv faylı seçin."] };
   } catch {
-    return { questions: [], errors: ["Fayl oxunmadı. Faylın korlanmadığını və şablona uyğun olduğunu yoxlayın."] };
+    return {
+      questions: [],
+      errors: ["Fayl oxunmadı. Faylın korlanmadığını və şablona uyğun olduğunu yoxlayın."],
+    };
   }
 }
 

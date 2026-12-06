@@ -8,13 +8,20 @@ describe("Excel/CSV sual şablonu", () => {
       [12, "2 + 2 neçə edir?", "3", "4", "5", "", "", "B"],
     ]);
     expect(result.errors).toEqual([]);
-    expect(result.questions).toEqual([{ prompt: "2 + 2 neçə edir?", options: ["3", "4", "5"], correct_index: 1, pdf_number: 12 }]);
+    expect(result.questions).toEqual([
+      { prompt: "2 + 2 neçə edir?", options: ["3", "4", "5"], correct_index: 1, pdf_number: 12 },
+    ]);
   });
 
   it("yanlış cavab hərfinin olduğu sətri bildirir", () => {
-    const result = parseQuestionRows([[...QUESTION_TEMPLATE_HEADERS], [1, "Sual", "A", "B", "", "", "", "E"]]);
+    const result = parseQuestionRows([
+      [...QUESTION_TEMPLATE_HEADERS],
+      [1, "Sual", "A", "B", "", "", "", "E"],
+    ]);
     expect(result.questions).toEqual([]);
-    expect(result.errors).toEqual(["Sətir 2: düzgün cavab doldurulmuş variantın hərfi olmalıdır (məs. A, B, C)."]);
+    expect(result.errors).toEqual([
+      "Sətir 2: düzgün cavab doldurulmuş variantın hərfi olmalıdır (məs. A, B, C).",
+    ]);
   });
 
   it("təkrarlanan sual nömrəsini qəbul etmir", () => {
@@ -28,7 +35,9 @@ describe("Excel/CSV sual şablonu", () => {
   });
 
   it("nöqtəli vergüllü CSV-də vergül və dırnağı düzgün oxuyur", () => {
-    const rows = parseCsvRows('Sual nömrəsi;Sual mətni;Variant A;Variant B;Düzgün cavab\n1;"Bakı, Azərbaycan";"Bəli";"Xeyr";A');
+    const rows = parseCsvRows(
+      'Sual nömrəsi;Sual mətni;Variant A;Variant B;Düzgün cavab\n1;"Bakı, Azərbaycan";"Bəli";"Xeyr";A',
+    );
     expect(rows[1]).toEqual(["1", "Bakı, Azərbaycan", "Bəli", "Xeyr", "A"]);
   });
 });

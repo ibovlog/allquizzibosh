@@ -9,7 +9,9 @@ describe("qorunan imtahan taymeri", () => {
   });
 
   it("vaxt bitdikdə sıfır qaytarır", () => {
-    expect(remainingExamSeconds("2026-12-05T20:00:00.000Z", 2, new Date("2026-12-05T20:03:00.000Z"))).toBe(0);
+    expect(
+      remainingExamSeconds("2026-12-05T20:00:00.000Z", 2, new Date("2026-12-05T20:03:00.000Z")),
+    ).toBe(0);
   });
 
   it("limitsiz imtahanda taymer qaytarmır", () => {
@@ -17,6 +19,8 @@ describe("qorunan imtahan taymeri", () => {
   });
 
   it("sıra və açar vaxtları fərqlidirsə ən erkən vaxtı seçir", () => {
-    expect(earliestStartedAt(["2026-12-05T20:03:00.000Z", "2026-12-05T20:01:00.000Z"])).toBe("2026-12-05T20:01:00.000Z");
+    expect(earliestStartedAt(["2026-12-05T20:03:00.000Z", "2026-12-05T20:01:00.000Z"])).toBe(
+      "2026-12-05T20:01:00.000Z",
+    );
   });
 });
