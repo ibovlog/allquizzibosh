@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import type { CodeRunResult, ProgrammingLanguage, PublicCodingTest } from "@/lib/code-runner";
 
 export type QuizQuestion = {
   id: string;
@@ -6,6 +7,13 @@ export type QuizQuestion = {
   options: string[];
   position: number;
   pdf_number: number | null;
+  question_type: "multiple_choice" | "coding";
+  programming_language: ProgrammingLanguage | null;
+  starter_code: string | null;
+  execution_timeout_ms: number;
+  public_test_cases: PublicCodingTest[];
+  saved_code?: string | null;
+  submission?: CodeRunResult | null;
 };
 
 export async function fetchQuestions(assessmentId: string): Promise<QuizQuestion[]> {
@@ -27,7 +35,14 @@ export type ResultDetail = {
   pdf_number: number | null;
   options: string[];
   chosen: number | null;
-  correct: number;
+  correct: number | null;
+  question_type?: "multiple_choice" | "coding";
+  programming_language?: ProgrammingLanguage | null;
+  code_submission?: {
+    passed_tests: number;
+    total_tests: number;
+    score_percent: number;
+  } | null;
 };
 
 // Extract plain text from a .docx file in the browser using mammoth.

@@ -6,7 +6,7 @@ import {
   FolderPlus, Users, MessageSquare, Plus, Pencil, Lock, Unlock, RotateCcw, Send,
   Check, X, KeyRound, AlertTriangle, Search, Copy, Flag,
   Crown, LayoutDashboard, GraduationCap, Settings, LogIn, UserPlus,
-  Download, FileSpreadsheet,
+  Download, FileSpreadsheet, Code2, History,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,6 +27,7 @@ import {
 import { docxToText } from "@/lib/quiz-client";
 import { pdfToImages } from "@/lib/pdf-to-images";
 import { downloadQuestionTemplate, parseQuestionFile, type QuestionImportResult } from "@/lib/question-import";
+import { DEFAULT_STARTER_CODE, LANGUAGE_LABELS, formatEarnedScore, type CodeTestResult, type CodingTestCaseInput, type ProgrammingLanguage } from "@/lib/code-runner";
 
 export const Route = createFileRoute("/admin")({
   head: () => ({ meta: [
@@ -50,11 +51,19 @@ type Assessment = {
 type AdminResult = {
   id: string; assessment_id: string | null; seat_number: number; score: number;
   total: number; details: unknown; attempt_number: number; started_at: string | null;
-  blank_count: number | null; access_key: string | null; created_at: string;
+  blank_count: number | null; access_key: string | null; created_at: string; earned_score: number | null;
 };
+type AdminCodingTest = CodingTestCaseInput & { id: string; question_id: string; position: number };
 type AdminQuestion = {
   id: string; assessment_id: string; prompt: string; options: string[];
   correct_index: number; position: number; pdf_number: number | null; source_file: string | null;
+  question_type: "multiple_choice" | "coding"; programming_language: ProgrammingLanguage | null;
+  starter_code: string | null; execution_timeout_ms: number; test_cases: AdminCodingTest[];
+};
+type CodeSubmission = {
+  id: string; question_id: string; assessment_id: string; participant_id: string | null; access_key_id: string | null;
+  seat_number: number; access_key: string | null; source_code: string; mode: "test" | "submit";
+  passed_tests: number; total_tests: number; score_percent: number; results: CodeTestResult[]; created_at: string;
 };
 type Participant = {
   id: string; assessment_id: string; seat_number: number; access_key: string | null;
@@ -140,6 +149,7 @@ function AdminPage() {
   const [accessKeys, setAccessKeys] = useState<AccessKey[]>([]);
   const [procErrors, setProcErrors] = useState<ProcessingError[]>([]);
   const [problemReports, setProblemReports] = useState<ProblemReport[]>([]);
+  const [codeSubmissions, setCodeSubmissions] = useState<CodeSubmission[]>([]);
   const [selected, setSelected] = useState<string>("");
   const [uploading, setUploading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState("");
@@ -159,11 +169,20 @@ function AdminPage() {
     const data = await fetchData({ data: { token: pw } });
     setAssessments(data.assessments as Assessment[]);
     setResults(data.results as AdminResult[]);
+    const tests = (data.codingTests ?? []) as AdminCodingTest[];
     setQuestions(
       (data.questions as AdminQuestion[]).map((q) => ({
-        ...q, options: Array.isArray(q.options) ? q.options : [],
+        ...q,
+        options: Array.isArray(q.options) ? q.options : [],
+        question_type: q.question_type ?? "multiple_choice",
+        test_cases: tests.filter((test) => test.question_id === q.id),
       })),
     );
+    setCodeSubmissions(((data.codeSubmissions ?? []) as CodeSubmission[]).map((submission) => ({
+      ...submission,
+      score_percent: Number(submission.score_percent),
+      results: Array.isArray(submission.results) ? submission.results : [],
+    })));
     setParticipants(data.participants as Participant[]);
     setAccessKeys(data.accessKeys as AccessKey[]);
     setProcErrors(data.processingErrors as ProcessingError[]);
@@ -237,6 +256,7 @@ function AdminPage() {
   const aResults = useMemo(() => results.filter((r) => r.assessment_id === selected), [results, selected]);
   const aErrors = useMemo(() => procErrors.filter((e) => e.assessment_id === selected), [procErrors, selected]);
   const aReports = useMemo(() => problemReports.filter((r) => r.assessment_id === selected), [problemReports, selected]);
+  const aCodeSubmissions = useMemo(() => codeSubmissions.filter((s) => s.assessment_id === selected), [codeSubmissions, selected]);
 
   async function handleCreateAssessment() {
     if (!aName.trim()) { toast.error("Assessment adını daxil edin."); return; }
@@ -375,7 +395,7 @@ function AdminPage() {
         )}
 
         <Tabs defaultValue="assessments">
-          <TabsList className="mb-6 grid w-full grid-cols-3 rounded-xl sm:grid-cols-8">
+          <TabsList className="mb-6 grid w-full grid-cols-3 rounded-xl sm:grid-cols-9">
             <TabsTrigger value="assessments" className="rounded-lg"><FolderPlus className="mr-1 h-4 w-4" /> Paketlər</TabsTrigger>
             <TabsTrigger value="upload" className="rounded-lg"><Upload className="mr-1 h-4 w-4" /> Suallar</TabsTrigger>
             <TabsTrigger value="keys" className="rounded-lg"><KeyRound className="mr-1 h-4 w-4" /> Açarlar</TabsTrigger>
@@ -384,6 +404,7 @@ function AdminPage() {
             <TabsTrigger value="problems" className="rounded-lg"><Flag className="mr-1 h-4 w-4" /> Problemlər</TabsTrigger>
             <TabsTrigger value="errors" className="rounded-lg"><AlertTriangle className="mr-1 h-4 w-4" /> Xətalar</TabsTrigger>
             <TabsTrigger value="results" className="rounded-lg"><BarChart3 className="mr-1 h-4 w-4" /> Nəticələr</TabsTrigger>
+            <TabsTrigger value="code" className="rounded-lg"><Code2 className="mr-1 h-4 w-4" /> Kodlar</TabsTrigger>
           </TabsList>
 
           {/* ===== Assessments ===== */}
@@ -575,6 +596,15 @@ function AdminPage() {
                   </div>
                 )}
               </>
+            )}
+          </TabsContent>
+
+          {/* ===== Code submissions ===== */}
+          <TabsContent value="code">
+            {!selectedAssessment ? (
+              <Empty icon={<Code2 />} text="Əvvəlcə assessment seçin." />
+            ) : (
+              <CodeSubmissionsPanel submissions={aCodeSubmissions} questions={aQuestions} />
             )}
           </TabsContent>
         </Tabs>
@@ -872,13 +902,21 @@ function QuestionsEditor({ assessmentId, questions, token, onSave, onDelete, onC
                 <Button size="icon" variant="ghost" onClick={async () => { await onDelete({ data: { token, id: q.id } }); await refresh(); }} className="text-destructive hover:text-destructive"><Trash2 className="h-4 w-4" /></Button>
               </div>
             </div>
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              {q.options.map((o, i) => (
-                <div key={i} className={cn("rounded-lg border px-3 py-2 text-sm", i === q.correct_index ? "border-success/40 bg-success/10 font-medium text-success" : "border-border text-muted-foreground")}>
-                  {String.fromCharCode(65 + i)}. {o}
-                </div>
-              ))}
-            </div>
+            {q.question_type === "coding" ? (
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-lg bg-primary/10 px-2.5 py-1 font-bold text-primary">{q.programming_language ? LANGUAGE_LABELS[q.programming_language] : "Kod"}</span>
+                <span className="rounded-lg bg-secondary px-2.5 py-1 font-medium text-muted-foreground">{q.test_cases.filter((test) => !test.is_hidden).length} açıq test</span>
+                <span className="rounded-lg bg-secondary px-2.5 py-1 font-medium text-muted-foreground">{q.test_cases.filter((test) => test.is_hidden).length} gizli test</span>
+              </div>
+            ) : (
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                {q.options.map((o, i) => (
+                  <div key={i} className={cn("rounded-lg border px-3 py-2 text-sm", i === q.correct_index ? "border-success/40 bg-success/10 font-medium text-success" : "border-border text-muted-foreground")}>
+                    {String.fromCharCode(65 + i)}. {o}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         ),
       )}
@@ -886,24 +924,60 @@ function QuestionsEditor({ assessmentId, questions, token, onSave, onDelete, onC
   );
 }
 
+type QuestionFormValues = {
+  prompt: string;
+  question_type: "multiple_choice" | "coding";
+  options: string[];
+  correct_index: number;
+  programming_language: ProgrammingLanguage | null;
+  starter_code: string | null;
+  test_cases: CodingTestCaseInput[];
+  pdf_number: number | null;
+};
+
 function QuestionForm({ initial, onSubmit, onCancel }: {
   initial?: AdminQuestion;
-  onSubmit: (vals: { prompt: string; options: string[]; correct_index: number; pdf_number: number | null }) => Promise<void>;
+  onSubmit: (vals: QuestionFormValues) => Promise<void>;
   onCancel: () => void;
 }) {
+  const [questionType, setQuestionType] = useState<"multiple_choice" | "coding">(initial?.question_type ?? "multiple_choice");
   const [prompt, setPrompt] = useState(initial?.prompt ?? "");
-  const [options, setOptions] = useState<string[]>(initial?.options ?? ["", ""]);
+  const [options, setOptions] = useState<string[]>(initial?.options?.length ? initial.options : ["", ""]);
   const [correct, setCorrect] = useState(initial?.correct_index ?? 0);
+  const [language, setLanguage] = useState<ProgrammingLanguage>(initial?.programming_language ?? "python");
+  const [starterCode, setStarterCode] = useState(initial?.starter_code ?? DEFAULT_STARTER_CODE.python);
+  const [tests, setTests] = useState<CodingTestCaseInput[]>(initial?.test_cases?.length
+    ? initial.test_cases.map((test) => ({ input: test.input, expected_output: test.expected_output, is_hidden: test.is_hidden }))
+    : [
+      { input: "2 3", expected_output: "5", is_hidden: false },
+      { input: "10 -4", expected_output: "6", is_hidden: true },
+    ]);
   const [pdfNum, setPdfNum] = useState(initial?.pdf_number != null ? String(initial.pdf_number) : "");
   const [saving, setSaving] = useState(false);
+
+  function changeLanguage(next: ProgrammingLanguage) {
+    if (!initial && (starterCode === DEFAULT_STARTER_CODE[language] || !starterCode.trim())) setStarterCode(DEFAULT_STARTER_CODE[next]);
+    setLanguage(next);
+  }
 
   async function submit() {
     const clean = options.map((o) => o.trim()).filter(Boolean);
     if (!prompt.trim()) return toast.error("Sual mətnini daxil edin.");
-    if (clean.length < 2) return toast.error("Ən azı 2 variant lazımdır.");
+    if (questionType === "multiple_choice" && clean.length < 2) return toast.error("Ən azı 2 variant lazımdır.");
+    if (questionType === "coding" && !tests.some((test) => !test.is_hidden)) return toast.error("Ən azı 1 açıq test əlavə edin.");
+    if (questionType === "coding" && !tests.some((test) => test.is_hidden)) return toast.error("Ən azı 1 gizli test əlavə edin.");
     setSaving(true);
     try {
-      await onSubmit({ prompt: prompt.trim(), options: clean, correct_index: Math.min(correct, clean.length - 1), pdf_number: pdfNum.trim() ? parseInt(pdfNum, 10) : null });
+      await onSubmit({
+        prompt: prompt.trim(),
+        question_type: questionType,
+        options: questionType === "coding" ? [] : clean,
+        correct_index: questionType === "coding" ? 0 : Math.min(correct, clean.length - 1),
+        programming_language: questionType === "coding" ? language : null,
+        starter_code: questionType === "coding" ? starterCode : null,
+        test_cases: questionType === "coding" ? tests : [],
+        pdf_number: pdfNum.trim() ? parseInt(pdfNum, 10) : null,
+      });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Xəta.");
     } finally {
@@ -913,33 +987,76 @@ function QuestionForm({ initial, onSubmit, onCancel }: {
 
   return (
     <div className="rounded-2xl border border-primary/40 bg-card p-5">
+      <div className="mb-4 grid grid-cols-2 gap-2 rounded-xl bg-secondary p-1">
+        <button type="button" onClick={() => setQuestionType("multiple_choice")} className={cn("rounded-lg px-3 py-2 text-sm font-semibold", questionType === "multiple_choice" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground")}>Variantlı sual</button>
+        <button type="button" onClick={() => setQuestionType("coding")} className={cn("flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold", questionType === "coding" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground")}><Code2 className="h-4 w-4" /> Kod sualı</button>
+      </div>
       <div className="mb-4 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
         <div>
           <Label className="mb-1.5 block">Sual</Label>
-          <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} className="rounded-xl" rows={2} />
+          <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} className="rounded-xl" rows={questionType === "coding" ? 4 : 2} placeholder={questionType === "coding" ? "Tapşırığı, giriş və çıxış formatını dəqiq yazın…" : "Sualın mətni"} />
         </div>
         <div className="w-28">
           <Label className="mb-1.5 block">PDF №</Label>
           <Input type="number" value={pdfNum} onChange={(e) => setPdfNum(e.target.value)} className="h-10 rounded-lg" placeholder="—" />
         </div>
       </div>
-      <Label className="mb-1.5 block">Variantlar (düzgün cavabı seçin)</Label>
-      <div className="space-y-2">
-        {options.map((o, i) => (
-          <div key={i} className="flex items-center gap-2">
-            <button type="button" onClick={() => setCorrect(i)}
-              className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-sm font-semibold", correct === i ? "border-success bg-success/10 text-success" : "border-border text-muted-foreground")}>
-              {correct === i ? <Check className="h-4 w-4" /> : String.fromCharCode(65 + i)}
-            </button>
-            <Input value={o} onChange={(e) => setOptions((prev) => prev.map((x, idx) => (idx === i ? e.target.value : x)))} className="h-9 rounded-lg" placeholder={`Variant ${String.fromCharCode(65 + i)}`} />
-            {options.length > 2 && (
-              <Button size="icon" variant="ghost" onClick={() => { setOptions((prev) => prev.filter((_, idx) => idx !== i)); if (correct >= i && correct > 0) setCorrect((c) => c - 1); }}><X className="h-4 w-4" /></Button>
-            )}
+      {questionType === "coding" ? (
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <Label>Proqramlaşdırma dili</Label>
+            <select value={language} onChange={(event) => changeLanguage(event.target.value as ProgrammingLanguage)} className="h-11 w-full rounded-xl border border-border bg-card px-3 text-sm text-foreground">
+              <option value="python">Python 3.12</option>
+              <option value="java">Java 21</option>
+              <option value="cpp">C++ (GCC 13.2)</option>
+            </select>
+            {language === "java" && <p className="text-xs text-muted-foreground">Java-da sinif `class Main` olmalıdır; `public class Main` yazılsa da sistem onu avtomatik uyğunlaşdırır.</p>}
           </div>
-        ))}
-      </div>
-      {options.length < 8 && (
-        <Button size="sm" variant="ghost" onClick={() => setOptions((prev) => [...prev, ""])} className="mt-2"><Plus className="mr-1 h-4 w-4" /> Variant əlavə et</Button>
+          <div className="space-y-1.5">
+            <Label>Tələbəyə görünən başlanğıc kod</Label>
+            <Textarea value={starterCode} onChange={(event) => setStarterCode(event.target.value)} rows={8} spellCheck={false} className="resize-y rounded-xl bg-background font-mono text-xs leading-5" />
+          </div>
+          <div>
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div><Label>Testlər</Label><p className="mt-1 text-xs text-muted-foreground">Açıq testlər “Test et” düyməsində, gizli testlər yalnız “Təhvil ver” zamanı işləyir.</p></div>
+              <Button type="button" size="sm" variant="outline" disabled={tests.length >= 10} onClick={() => setTests((prev) => [...prev, { input: "", expected_output: "", is_hidden: true }])} className="rounded-lg"><Plus className="mr-1 h-4 w-4" /> Test</Button>
+            </div>
+            <div className="space-y-3">
+              {tests.map((test, index) => (
+                <div key={index} className="rounded-xl border border-border bg-background p-3">
+                  <div className="mb-2 flex items-center justify-between">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                      <input type="checkbox" checked={test.is_hidden} onChange={(event) => setTests((prev) => prev.map((item, i) => i === index ? { ...item, is_hidden: event.target.checked } : item))} />
+                      Test {index + 1} · {test.is_hidden ? "Gizli" : "Açıq"}
+                    </label>
+                    {tests.length > 2 && <Button type="button" size="icon" variant="ghost" onClick={() => setTests((prev) => prev.filter((_, i) => i !== index))} className="h-7 w-7 text-destructive"><X className="h-4 w-4" /></Button>}
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div><Label className="mb-1 block text-xs">Giriş (stdin)</Label><Textarea value={test.input} onChange={(event) => setTests((prev) => prev.map((item, i) => i === index ? { ...item, input: event.target.value } : item))} rows={2} className="font-mono text-xs" /></div>
+                    <div><Label className="mb-1 block text-xs">Gözlənilən çıxış</Label><Textarea value={test.expected_output} onChange={(event) => setTests((prev) => prev.map((item, i) => i === index ? { ...item, expected_output: event.target.value } : item))} rows={2} className="font-mono text-xs" /></div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+          <p className="rounded-xl bg-secondary p-3 text-xs text-muted-foreground">İcra tam pulsuzdur və açar tələb etmir. Xidmət paylaşıldığı üçün yüksək yük altında qısa gözləmə və ya müvəqqəti xəta ola bilər.</p>
+        </div>
+      ) : (
+        <>
+          <Label className="mb-1.5 block">Variantlar (düzgün cavabı seçin)</Label>
+          <div className="space-y-2">
+            {options.map((o, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <button type="button" onClick={() => setCorrect(i)} className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-sm font-semibold", correct === i ? "border-success bg-success/10 text-success" : "border-border text-muted-foreground")}>
+                  {correct === i ? <Check className="h-4 w-4" /> : String.fromCharCode(65 + i)}
+                </button>
+                <Input value={o} onChange={(e) => setOptions((prev) => prev.map((x, idx) => (idx === i ? e.target.value : x)))} className="h-9 rounded-lg" placeholder={`Variant ${String.fromCharCode(65 + i)}`} />
+                {options.length > 2 && <Button size="icon" variant="ghost" onClick={() => { setOptions((prev) => prev.filter((_, idx) => idx !== i)); if (correct >= i && correct > 0) setCorrect((c) => c - 1); }}><X className="h-4 w-4" /></Button>}
+              </div>
+            ))}
+          </div>
+          {options.length < 8 && <Button size="sm" variant="ghost" onClick={() => setOptions((prev) => [...prev, ""])} className="mt-2"><Plus className="mr-1 h-4 w-4" /> Variant əlavə et</Button>}
+        </>
       )}
       <div className="mt-4 flex gap-2">
         <Button onClick={submit} disabled={saving} className="rounded-xl">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Yadda saxla"}</Button>

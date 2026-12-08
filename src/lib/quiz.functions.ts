@@ -211,7 +211,7 @@ export const deleteCourse = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await requireSuper(data.token);
     // Remove all course-scoped data first (in case FKs are not ON DELETE CASCADE).
     const childTables = [
-      "questions", "quiz_results", "problem_reports", "processing_errors",
+      "code_submissions", "coding_test_cases", "questions", "quiz_results", "problem_reports", "processing_errors",
       "admin_messages", "participants", "access_keys", "assessments",
       "course_admins",
     ] as const;
@@ -341,7 +341,7 @@ export const getAdminData = createServerFn({ method: "POST" })
     const { requireCourse } = await import("@/lib/tenant.server");
     const { courseId, supabaseAdmin } = await requireCourse(data.token);
 
-    const [course, assessments, results, questions, participants, accessKeys, procErrors, problemReports] =
+    const [course, assessments, results, questions, participants, accessKeys, procErrors, problemReports, codingTests, codeSubmissions] =
       await Promise.all([
         supabaseAdmin.from("courses").select("id, name, slug, logo_url, primary_color, login_title, login_subtitle").eq("id", courseId).maybeSingle(),
         supabaseAdmin
@@ -351,12 +351,12 @@ export const getAdminData = createServerFn({ method: "POST" })
           .order("created_at", { ascending: false }),
         supabaseAdmin
           .from("quiz_results")
-          .select("id, assessment_id, seat_number, score, total, details, attempt_number, started_at, blank_count, access_key, created_at")
+          .select("id, assessment_id, seat_number, score, earned_score, total, details, attempt_number, started_at, blank_count, access_key, created_at")
           .eq("course_id", courseId)
           .order("created_at", { ascending: false }),
         supabaseAdmin
           .from("questions")
-          .select("id, assessment_id, prompt, options, correct_index, position, pdf_number, source_file")
+          .select("id, assessment_id, prompt, options, correct_index, position, pdf_number, source_file, question_type, programming_language, starter_code, execution_timeout_ms")
           .eq("course_id", courseId)
           .order("position", { ascending: true }),
         supabaseAdmin
@@ -379,6 +379,17 @@ export const getAdminData = createServerFn({ method: "POST" })
           .select("id, assessment_id, question_id, pdf_number, question_text, seat_number, access_key, reason, status, created_at")
           .eq("course_id", courseId)
           .order("created_at", { ascending: false }),
+        supabaseAdmin
+          .from("coding_test_cases")
+          .select("id, question_id, input, expected_output, is_hidden, position")
+          .eq("course_id", courseId)
+          .order("position", { ascending: true }),
+        supabaseAdmin
+          .from("code_submissions")
+          .select("id, question_id, assessment_id, participant_id, access_key_id, seat_number, access_key, source_code, mode, passed_tests, total_tests, score_percent, results, created_at")
+          .eq("course_id", courseId)
+          .order("created_at", { ascending: false })
+          .limit(100),
       ]);
 
     if (assessments.error) throw new Error(assessments.error.message);
@@ -398,6 +409,8 @@ export const getAdminData = createServerFn({ method: "POST" })
       accessKeys: accessKeys.data ?? [],
       processingErrors: procErrors.data ?? [],
       problemReports: problemReports.data ?? [],
+      codingTests: codingTests.data ?? [],
+      codeSubmissions: codeSubmissions.data ?? [],
     };
   });
 
@@ -544,28 +557,72 @@ export const saveQuestion = createServerFn({ method: "POST" })
         token: tok,
         id: z.string().uuid().optional(),
         assessment_id: z.string().uuid(),
-        prompt: z.string().trim().min(1).max(4000),
-        options: optionSchema,
-        correct_index: z.number().int().min(0).max(7),
+        prompt: z.string().trim().min(1).max(10000),
+        question_type: z.enum(["multiple_choice", "coding"]).default("multiple_choice"),
+        options: z.array(z.string().trim().min(1).max(2000)).max(8).default([]),
+        correct_index: z.number().int().min(0).max(7).default(0),
+        programming_language: z.enum(["python", "java", "cpp"]).nullable().optional(),
+        starter_code: z.string().max(50000).nullable().optional(),
+        execution_timeout_ms: z.number().int().min(1000).max(20000).optional(),
+        test_cases: z.array(z.object({
+          input: z.string().max(5000),
+          expected_output: z.string().max(5000),
+          is_hidden: z.boolean(),
+        })).max(10).default([]),
         pdf_number: z.number().int().min(0).nullable().optional(),
         position: z.number().int().min(0).optional(),
+      })
+      .superRefine((value, ctx) => {
+        if (value.question_type === "multiple_choice") {
+          if (value.options.length < 2) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Ən azı 2 variant lazımdır." });
+          if (value.correct_index >= value.options.length) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Düzgün cavab mövcud variantlardan biri olmalıdır." });
+        } else {
+          if (!value.programming_language) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Proqramlaşdırma dilini seçin." });
+          if (!value.test_cases.some((test) => !test.is_hidden)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Ən azı 1 açıq test əlavə edin." });
+          if (!value.test_cases.some((test) => test.is_hidden)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Ən azı 1 gizli test əlavə edin." });
+        }
       })
       .parse(input),
   )
   .handler(async ({ data }) => {
     const { requireCourse } = await import("@/lib/tenant.server");
     const { courseId, supabaseAdmin } = await requireCourse(data.token);
-    const correct = Math.min(data.correct_index, data.options.length - 1);
+    const { data: ownedAssessment } = await supabaseAdmin.from("assessments").select("id")
+      .eq("id", data.assessment_id).eq("course_id", courseId).maybeSingle();
+    if (!ownedAssessment) throw new Error("FORBIDDEN");
+    const coding = data.question_type === "coding";
+    const options = coding ? [] : data.options;
+    const correct = coding ? 0 : Math.min(data.correct_index, options.length - 1);
+
+    const saveTests = async (questionId: string) => {
+      await supabaseAdmin.from("coding_test_cases").delete().eq("question_id", questionId).eq("course_id", courseId);
+      if (!coding) return;
+      const rows = data.test_cases.map((test, index) => ({
+        question_id: questionId,
+        course_id: courseId,
+        input: test.input,
+        expected_output: test.expected_output,
+        is_hidden: test.is_hidden,
+        position: index,
+      }));
+      const { error } = await supabaseAdmin.from("coding_test_cases").insert(rows as never);
+      if (error) throw new Error(error.message);
+    };
 
     if (data.id) {
       const patch: Record<string, unknown> = {
         prompt: data.prompt,
-        options: data.options,
+        question_type: data.question_type,
+        options,
         correct_index: correct,
+        programming_language: coding ? data.programming_language : null,
+        starter_code: coding ? data.starter_code ?? "" : null,
       };
+      if (data.execution_timeout_ms !== undefined) patch.execution_timeout_ms = data.execution_timeout_ms;
       if (data.pdf_number !== undefined) patch.pdf_number = data.pdf_number;
       const { error } = await supabaseAdmin.from("questions").update(patch as never).eq("id", data.id).eq("course_id", courseId);
       if (error) throw new Error(error.message);
+      await saveTests(data.id);
       await supabaseAdmin.from("problem_reports").delete().eq("question_id", data.id).eq("course_id", courseId);
       await supabaseAdmin
         .from("processing_errors")
@@ -581,6 +638,7 @@ export const saveQuestion = createServerFn({ method: "POST" })
         .from("questions")
         .select("position")
         .eq("assessment_id", data.assessment_id)
+        .eq("course_id", courseId)
         .order("position", { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -590,6 +648,7 @@ export const saveQuestion = createServerFn({ method: "POST" })
         .from("questions")
         .select("id, position")
         .eq("assessment_id", data.assessment_id)
+        .eq("course_id", courseId)
         .gte("position", position)
         .order("position", { ascending: false });
       for (const row of toShift ?? []) {
@@ -599,17 +658,22 @@ export const saveQuestion = createServerFn({ method: "POST" })
           .eq("id", row.id);
       }
     }
-    const { error } = await supabaseAdmin.from("questions").insert({
+    const { data: inserted, error } = await supabaseAdmin.from("questions").insert({
       course_id: courseId,
       assessment_id: data.assessment_id,
       prompt: data.prompt,
-      options: data.options,
+      question_type: data.question_type,
+      options,
       correct_index: correct,
+      programming_language: coding ? data.programming_language : null,
+      starter_code: coding ? data.starter_code ?? "" : null,
+      execution_timeout_ms: data.execution_timeout_ms ?? 20000,
       pdf_number: data.pdf_number ?? null,
       position,
-    } as never);
+    } as never).select("id").single();
     if (error) throw new Error(error.message);
-    return { ok: true };
+    await saveTests(inserted.id);
+    return { ok: true, id: inserted.id };
   });
 
 export const deleteQuestion = createServerFn({ method: "POST" })
@@ -720,6 +784,7 @@ export const setParticipantBlocked = createServerFn({ method: "POST" })
     }
     const { error } = await supabaseAdmin.from("participants").update(patch as never).eq("id", data.id).eq("course_id", courseId);
     if (error) throw new Error(error.message);
+    if (!data.blocked && data.resume === false) await supabaseAdmin.from("code_submissions").delete().eq("participant_id", data.id);
     return { ok: true };
   });
 
@@ -737,6 +802,7 @@ export const resetParticipant = createServerFn({ method: "POST" })
       if (error.code === "23505") throw new Error("Bu sıra nömrəsi artıq mövcuddur.");
       throw new Error(error.message);
     }
+    await supabaseAdmin.from("code_submissions").delete().eq("participant_id", data.id);
     return { ok: true };
   });
 
@@ -808,6 +874,7 @@ export const setAccessKeyBlocked = createServerFn({ method: "POST" })
     }
     const { error } = await supabaseAdmin.from("access_keys").update(patch as never).eq("id", data.id).eq("course_id", courseId);
     if (error) throw new Error(error.message);
+    if (!data.blocked && data.resume === false) await supabaseAdmin.from("code_submissions").delete().eq("access_key_id", data.id);
     return { ok: true };
   });
 
@@ -822,6 +889,7 @@ export const resetAccessKey = createServerFn({ method: "POST" })
       .eq("id", data.id)
       .eq("course_id", courseId);
     if (error) throw new Error(error.message);
+    await supabaseAdmin.from("code_submissions").delete().eq("access_key_id", data.id);
     return { ok: true };
   });
 
@@ -954,7 +1022,7 @@ export const joinQuiz = createServerFn({ method: "POST" })
 
     let participantId: string | null = null;
     let resumeIndex = 0;
-    let resumeAnswers: Record<string, number> = {};
+    let resumeAnswers: Record<string, number | string> = {};
     let attemptNumber = 1;
 
     if (needSeat) {
@@ -990,6 +1058,7 @@ export const joinQuiz = createServerFn({ method: "POST" })
             .from("participants")
             .update({ completed: false, current_index: 0, answers: {}, timer_started_at: requestStartedAt } as never)
             .eq("id", existing.id);
+          await supabaseAdmin.from("code_submissions").delete().eq("participant_id", existing.id);
           participantStartedAt = requestStartedAt;
           resumeIndex = 0;
           resumeAnswers = {};
@@ -999,7 +1068,7 @@ export const joinQuiz = createServerFn({ method: "POST" })
             await supabaseAdmin.from("participants").update({ timer_started_at: requestStartedAt } as never).eq("id", existing.id);
           }
           resumeIndex = existing.current_index ?? 0;
-          resumeAnswers = (existing.answers as Record<string, number>) ?? {};
+          resumeAnswers = (existing.answers as Record<string, number | string>) ?? {};
         }
         attemptNumber = usedAttempts + 1;
       } else {
@@ -1053,6 +1122,7 @@ export const joinQuiz = createServerFn({ method: "POST" })
           .from("access_keys")
           .update({ completed: false, current_index: 0, answers: {}, timer_started_at: requestStartedAt } as never)
           .eq("id", keyRow.id);
+        await supabaseAdmin.from("code_submissions").delete().eq("access_key_id", keyRow.id);
         accessKeyStartedAt = requestStartedAt;
         if (!needSeat) {
           resumeIndex = 0;
@@ -1065,7 +1135,7 @@ export const joinQuiz = createServerFn({ method: "POST" })
         }
         if (!needSeat) {
           resumeIndex = keyRow.current_index ?? 0;
-          resumeAnswers = (keyRow.answers as Record<string, number>) ?? {};
+          resumeAnswers = (keyRow.answers as Record<string, number | string>) ?? {};
         }
       }
       if (!needSeat) attemptNumber = kUsed + 1;
@@ -1118,19 +1188,22 @@ export const saveProgress = createServerFn({ method: "POST" })
         participant_id: z.string().uuid().nullable().optional(),
         access_key_id: z.string().uuid().nullable().optional(),
         current_index: z.number().int().min(0).max(2000),
-        answers: z.record(z.string(), z.number().int()),
+        answers: z.record(z.string().uuid(), z.number().int()).default({}),
+        code_answers: z.record(z.string().uuid(), z.string().max(50000)).default({}),
       })
       .parse(input),
   )
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const s = await assertStudent(data.student_token, data.participant_id, data.access_key_id);
-    const patch = { current_index: data.current_index, answers: data.answers };
-    if (s.participantId) {
-      await supabaseAdmin.from("participants").update(patch as never).eq("id", s.participantId);
-    }
-    if (s.accessKeyId) {
-      await supabaseAdmin.from("access_keys").update(patch as never).eq("id", s.accessKeyId);
+    for (const [table, id] of [["participants", s.participantId], ["access_keys", s.accessKeyId]] as const) {
+      if (!id) continue;
+      const { data: row } = await supabaseAdmin.from(table).select("answers").eq("id", id).maybeSingle();
+      const current = row?.answers && typeof row.answers === "object" && !Array.isArray(row.answers)
+        ? row.answers as Record<string, unknown>
+        : {};
+      const answers = { ...current, ...data.answers, ...data.code_answers };
+      await supabaseAdmin.from(table).update({ current_index: data.current_index, answers } as never).eq("id", id);
     }
     return { ok: true };
   });
@@ -1209,19 +1282,71 @@ export const getQuizQuestions = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const s = await assertStudent(data.student_token);
-    const { data: rows, error } = await supabaseAdmin
-      .from("questions")
-      .select("id, prompt, options, position, pdf_number")
-      .eq("assessment_id", s.assessmentId)
-      .order("position", { ascending: true });
-    if (error) throw new Error("Suallar yüklənmədi.");
-    return (rows ?? []).map((q) => ({
-      id: q.id,
-      prompt: q.prompt,
-      options: Array.isArray(q.options) ? (q.options as string[]) : [],
-      position: q.position,
-      pdf_number: q.pdf_number ?? null,
-    }));
+    const [questionResult, participantResult, keyResult] = await Promise.all([
+      supabaseAdmin
+        .from("questions")
+        .select("id, prompt, options, position, pdf_number, question_type, programming_language, starter_code, execution_timeout_ms")
+        .eq("assessment_id", s.assessmentId)
+        .order("position", { ascending: true }),
+      s.participantId ? supabaseAdmin.from("participants").select("answers").eq("id", s.participantId).maybeSingle() : Promise.resolve({ data: null }),
+      s.accessKeyId ? supabaseAdmin.from("access_keys").select("answers").eq("id", s.accessKeyId).maybeSingle() : Promise.resolve({ data: null }),
+    ]);
+    const rows = questionResult.data;
+    if (questionResult.error) throw new Error("Suallar yüklənmədi.");
+    const codingIds = (rows ?? []).filter((q) => q.question_type === "coding").map((q) => q.id);
+    const testsResult = codingIds.length
+      ? await supabaseAdmin.from("coding_test_cases").select("id, question_id, input, expected_output, is_hidden, position")
+        .in("question_id", codingIds).eq("is_hidden", false).order("position", { ascending: true })
+      : { data: [] };
+    let submissions: Array<{
+      question_id: string; passed_tests: number; total_tests: number; score_percent: number;
+      results: unknown; created_at: string;
+    }> = [];
+    if (codingIds.length) {
+      let query = supabaseAdmin.from("code_submissions")
+        .select("question_id, passed_tests, total_tests, score_percent, results, created_at")
+        .eq("assessment_id", s.assessmentId).eq("mode", "submit").in("question_id", codingIds)
+        .order("created_at", { ascending: false }).limit(1000);
+      const identity = [s.participantId ? `participant_id.eq.${s.participantId}` : "", s.accessKeyId ? `access_key_id.eq.${s.accessKeyId}` : ""].filter(Boolean).join(",");
+      if (identity) query = query.or(identity);
+      else return [];
+      submissions = (await query).data ?? [];
+    }
+    const latestSubmission = new Map<string, (typeof submissions)[number]>();
+    for (const submission of submissions) {
+      if (!latestSubmission.has(submission.question_id)) latestSubmission.set(submission.question_id, submission);
+    }
+    const participantAnswers = participantResult.data?.answers && typeof participantResult.data.answers === "object"
+      ? participantResult.data.answers as Record<string, unknown> : {};
+    const keyAnswers = keyResult.data?.answers && typeof keyResult.data.answers === "object"
+      ? keyResult.data.answers as Record<string, unknown> : {};
+    return (rows ?? []).map((q) => {
+      const submission = latestSubmission.get(q.id);
+      const saved = participantAnswers[q.id] ?? keyAnswers[q.id];
+      return {
+        id: q.id,
+        prompt: q.prompt,
+        options: Array.isArray(q.options) ? (q.options as string[]) : [],
+        position: q.position,
+        pdf_number: q.pdf_number ?? null,
+        question_type: q.question_type as "multiple_choice" | "coding",
+        programming_language: q.programming_language as "python" | "java" | "cpp" | null,
+        starter_code: q.starter_code,
+        execution_timeout_ms: q.execution_timeout_ms,
+        public_test_cases: (testsResult.data ?? []).filter((test) => test.question_id === q.id).map((test) => ({
+          id: test.id, input: test.input, expected_output: test.expected_output, is_hidden: false, position: test.position,
+        })),
+        saved_code: typeof saved === "string" ? saved : null,
+        submission: submission ? {
+          mode: "submit" as const,
+          passed_tests: submission.passed_tests,
+          total_tests: submission.total_tests,
+          score_percent: Number(submission.score_percent),
+          results: Array.isArray(submission.results) ? submission.results : [],
+          created_at: submission.created_at,
+        } : null,
+      };
+    });
   });
 
 export const recordTabSwitch = createServerFn({ method: "POST" })
@@ -1391,25 +1516,66 @@ export const finishAttempt = createServerFn({ method: "POST" })
     ]);
     const serverStartedAt = earliestStartedAt([participantTimer.data?.timer_started_at, keyTimer.data?.timer_started_at]);
 
-    const ids = data.answers.map((a2) => a2.question_id);
+    const ids = [...new Set(data.answers.map((a2) => a2.question_id))];
     const chosenMap = new Map(data.answers.map((a2) => [a2.question_id, a2.chosen]));
     const { data: qs, error: qErr } = await supabaseAdmin
       .from("questions")
-      .select("id, prompt, options, correct_index, pdf_number")
+      .select("id, prompt, options, correct_index, pdf_number, question_type, programming_language")
+      .eq("assessment_id", s.assessmentId)
       .in("id", ids.length ? ids : [NIL_UUID]);
     if (qErr) throw new Error(qErr.message);
+    const codingIds = (qs ?? []).filter((q) => q.question_type === "coding").map((q) => q.id);
+    let codeSubmissions: Array<{ question_id: string; passed_tests: number; total_tests: number; score_percent: number; created_at: string }> = [];
+    if (codingIds.length) {
+      let query = supabaseAdmin.from("code_submissions")
+        .select("question_id, passed_tests, total_tests, score_percent, created_at")
+        .eq("assessment_id", s.assessmentId).eq("mode", "submit").in("question_id", codingIds)
+        .order("created_at", { ascending: false }).limit(1000);
+      const identity = [s.participantId ? `participant_id.eq.${s.participantId}` : "", s.accessKeyId ? `access_key_id.eq.${s.accessKeyId}` : ""].filter(Boolean).join(",");
+      if (identity) codeSubmissions = (await query.or(identity)).data ?? [];
+    }
+    const latestCode = new Map<string, (typeof codeSubmissions)[number]>();
+    for (const submission of codeSubmissions) {
+      if (!latestCode.has(submission.question_id)) latestCode.set(submission.question_id, submission);
+    }
     const qById = new Map((qs ?? []).map((q) => [q.id as string, q]));
     let score = 0;
+    let earnedScore = 0;
     let blank_count = 0;
     const details = ids.map((id) => {
       const q = qById.get(id);
+      if (q?.question_type === "coding") {
+        const submission = latestCode.get(id);
+        if (!submission) blank_count++;
+        const scorePercent = Number(submission?.score_percent ?? 0);
+        earnedScore += scorePercent / 100;
+        if (scorePercent === 100) score++;
+        return {
+          prompt: q.prompt,
+          pdf_number: q.pdf_number ?? null,
+          options: [],
+          chosen: null,
+          correct: null,
+          question_type: "coding" as const,
+          programming_language: q.programming_language,
+          code_submission: submission ? {
+            passed_tests: submission.passed_tests,
+            total_tests: submission.total_tests,
+            score_percent: scorePercent,
+          } : null,
+        };
+      }
       const opts = Array.isArray(q?.options) ? (q!.options as string[]) : [];
       const correct = typeof q?.correct_index === "number" ? q!.correct_index : 0;
       const chosen = chosenMap.get(id) ?? null;
       if (chosen === null || chosen === undefined) blank_count++;
-      else if (chosen === correct) score++;
-      return { prompt: q?.prompt ?? "", pdf_number: q?.pdf_number ?? null, options: opts, chosen, correct };
+      else if (chosen === correct) { score++; earnedScore++; }
+      return {
+        prompt: q?.prompt ?? "", pdf_number: q?.pdf_number ?? null, options: opts, chosen, correct,
+        question_type: "multiple_choice" as const, code_submission: null,
+      };
     });
+    earnedScore = Math.round(earnedScore * 100) / 100;
     const total = ids.length;
     const { error } = await supabaseAdmin.from("quiz_results").insert({
       course_id: courseId,
@@ -1417,6 +1583,7 @@ export const finishAttempt = createServerFn({ method: "POST" })
       seat_number: data.seat_number ?? 0,
       access_key: data.access_key ?? null,
       score,
+      earned_score: earnedScore,
       total,
       blank_count,
       attempt_number: data.attempt_number,
@@ -1436,7 +1603,7 @@ export const finishAttempt = createServerFn({ method: "POST" })
         .update({ completed: true, attempt_count: data.attempt_number } as never)
         .eq("id", s.accessKeyId);
     }
-    return { ok: true, score, total, blank_count, details };
+    return { ok: true, score, earned_score: earnedScore, total, blank_count, details };
   });
 
 // ===========================================================================
