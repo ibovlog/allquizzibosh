@@ -137,7 +137,8 @@ function Index() {
         setError(`PDF nömrələri ${pdfMin}–${pdfMax} aralığında olmalıdır.`);
         return;
       }
-      inRange = loaded.pdf_numbers.filter((n) => n >= rStart! && n <= rEnd!).length;
+      const unnumbered = Math.max(0, loaded.available - loaded.pdf_numbers.length);
+      inRange = unnumbered + loaded.pdf_numbers.filter((n) => n >= rStart! && n <= rEnd!).length;
       if (inRange === 0) {
         setError("Seçilmiş aralıqda sual yoxdur.");
         return;
@@ -205,7 +206,7 @@ function Index() {
   const re = parseInt(rangeEnd, 10);
   const inRangeCount =
     loaded && loaded.allow_range && rs && re && rs <= re
-      ? loaded.pdf_numbers.filter((n) => n >= rs && n <= re).length
+      ? Math.max(0, loaded.available - loaded.pdf_numbers.length) + loaded.pdf_numbers.filter((n) => n >= rs && n <= re).length
       : loaded?.available ?? 0;
 
   return (

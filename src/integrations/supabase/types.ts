@@ -216,6 +216,7 @@ export type Database = {
           access_key: string | null
           access_key_id: string | null
           assessment_id: string
+          attempt_number: number
           course_id: string | null
           created_at: string
           id: string
@@ -234,6 +235,7 @@ export type Database = {
           access_key?: string | null
           access_key_id?: string | null
           assessment_id: string
+          attempt_number?: number
           course_id?: string | null
           created_at?: string
           id?: string
@@ -251,6 +253,7 @@ export type Database = {
           access_key?: string | null
           access_key_id?: string | null
           assessment_id?: string
+          attempt_number?: number
           course_id?: string | null
           created_at?: string
           id?: string

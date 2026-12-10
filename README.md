@@ -54,11 +54,13 @@ PDF/Word fayllarından süni intellekt ilə avtomatik test yaradan, çoxistifad�
 - Giriş açarlarının yaradılması və idarəsi.
 - Qaranlıq rejim (dark mode) admin tərəfindən aktiv/deaktiv edilir; tələbə ekranında keçid görünür.
 
-### 🐍 Kod sualları (Python / Java) — planlaşdırılır
-- Judge0 inteqrasiyası ilə Python və Java kodlarının avtomatik yoxlanılması nəzərdə tutulub.
-- Tələbə üçün kod redaktoru, "Çalışdır" (nümunə testlər) və "Göndər" (bütün testlər) düymələri.
-- Nəticələrdə keçən testlərin faizi və bal təsiri göstəriləcək.
-- *Qeyd:* bu modul hələ qurulmayıb — Judge0 API açarı tələb olunur.
+### 💻 Kod sualları (Python / Java / C++)
+- Admin kod sualı yaradır, Python 3.12, Java 21 və ya C++17 seçir, başlanğıc kod və açıq/gizli testlər əlavə edir.
+- Tələbə üçün Tab dəstəkli kod redaktoru, **Test et** (yalnız açıq testlər) və **Təhvil ver** (bütün testlər) düymələri.
+- Bal keçən testlərin faizinə görə hesablanır və variantlı suallarla eyni yekun nəticəyə qoşulur.
+- Kod, təhvil nəticəsi və cəhd nömrəsi bazada qorunur; admin **Kodlar** bölməsində mənbə kodunu və icra tarixçəsini görür.
+- Gizli testlərin girişi və gözlənilən cavabı tələbəyə göndərilmir.
+- İcra Compiler Explorer-in pulsuz, açarsız xidməti ilə işləyir; paylaşılan xidmət olduğu üçün yüksək yük zamanı müvəqqəti gözləmə mümkündür.
 
 ---
 
@@ -69,6 +71,7 @@ PDF/Word fayllarından süni intellekt ilə avtomatik test yaradan, çoxistifad�
 | Frontend | React 19, TanStack Start (SSR), TanStack Router, Tailwind CSS v4, shadcn/ui |
 | Backend | Lovable Cloud (Supabase) — cədvəllər, RLS, Realtime |
 | Server məntiqi | TanStack `createServerFn` server funksiyaları |
+| Kod icrası | Compiler Explorer API — pulsuz, açarsız Python/Java/C++ icrası |
 | AI | Lovable AI Gateway (Gemini) — PDF/DOCX-dən sual çıxarılması |
 | Fayl emalı | `pdfjs-dist` (PDF→şəkil), `mammoth` (DOCX) |
 | Auth | HMAC-SHA256 ilə imzalanmış sessiya tokenləri (Super/Kurs admini + tələbə) |
@@ -83,13 +86,17 @@ src/
 │   ├── admin.tsx        # Admin paneli (/admin) — Super + Kurs admini
 │   └── __root.tsx       # Kök layout
 ├── lib/
-│   ├── quiz.functions.ts  # Bütün server funksiyaları (assessment, sual, nəticə...)
+│   ├── quiz.functions.ts  # Assessment, sual, nəticə server funksiyaları
+│   ├── code.functions.ts  # Kod icrası və təhvil funksiyaları
+│   ├── code-execution.server.ts # Pulsuz icra xidməti adapteri
+│   ├── code-runner.ts     # Dil, test və bal tipləri/köməkçiləri
 │   ├── auth.server.ts     # Token imzalama/yoxlama (HMAC)
 │   ├── tenant.server.ts   # Rol qoruyucuları (requireSuper/requireCourse)
 │   ├── pdf-to-images.ts   # PDF səhifələrini şəklə çevirmə
 │   └── quiz-client.ts     # Client köməkçiləri (device id və s.)
 ├── components/
-│   └── ExamGuard.tsx      # Anti-cheat (tab nəzarəti, tam ekran, kopyalama bloku)
+│   ├── ExamGuard.tsx      # Anti-cheat (tab nəzarəti, tam ekran, kopyalama bloku)
+│   └── CodeQuestion.tsx   # Kod redaktoru və test nəticələri
 └── integrations/supabase/ # Supabase client-ləri (avto-generasiya)
 ```
 

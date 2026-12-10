@@ -386,7 +386,7 @@ export const getAdminData = createServerFn({ method: "POST" })
           .order("position", { ascending: true }),
         supabaseAdmin
           .from("code_submissions")
-          .select("id, question_id, assessment_id, participant_id, access_key_id, seat_number, access_key, source_code, mode, passed_tests, total_tests, score_percent, results, created_at")
+          .select("id, question_id, assessment_id, participant_id, access_key_id, seat_number, access_key, source_code, mode, attempt_number, passed_tests, total_tests, score_percent, results, created_at")
           .eq("course_id", courseId)
           .order("created_at", { ascending: false })
           .limit(100),
@@ -1058,7 +1058,6 @@ export const joinQuiz = createServerFn({ method: "POST" })
             .from("participants")
             .update({ completed: false, current_index: 0, answers: {}, timer_started_at: requestStartedAt } as never)
             .eq("id", existing.id);
-          await supabaseAdmin.from("code_submissions").delete().eq("participant_id", existing.id);
           participantStartedAt = requestStartedAt;
           resumeIndex = 0;
           resumeAnswers = {};
@@ -1122,7 +1121,6 @@ export const joinQuiz = createServerFn({ method: "POST" })
           .from("access_keys")
           .update({ completed: false, current_index: 0, answers: {}, timer_started_at: requestStartedAt } as never)
           .eq("id", keyRow.id);
-        await supabaseAdmin.from("code_submissions").delete().eq("access_key_id", keyRow.id);
         accessKeyStartedAt = requestStartedAt;
         if (!needSeat) {
           resumeIndex = 0;
@@ -1288,8 +1286,8 @@ export const getQuizQuestions = createServerFn({ method: "POST" })
         .select("id, prompt, options, position, pdf_number, question_type, programming_language, starter_code, execution_timeout_ms")
         .eq("assessment_id", s.assessmentId)
         .order("position", { ascending: true }),
-      s.participantId ? supabaseAdmin.from("participants").select("answers").eq("id", s.participantId).maybeSingle() : Promise.resolve({ data: null }),
-      s.accessKeyId ? supabaseAdmin.from("access_keys").select("answers").eq("id", s.accessKeyId).maybeSingle() : Promise.resolve({ data: null }),
+      s.participantId ? supabaseAdmin.from("participants").select("answers, attempt_count").eq("id", s.participantId).maybeSingle() : Promise.resolve({ data: null }),
+      s.accessKeyId ? supabaseAdmin.from("access_keys").select("answers, attempt_count").eq("id", s.accessKeyId).maybeSingle() : Promise.resolve({ data: null }),
     ]);
     const rows = questionResult.data;
     if (questionResult.error) throw new Error("Suallar yüklənmədi.");
@@ -1306,6 +1304,7 @@ export const getQuizQuestions = createServerFn({ method: "POST" })
       let query = supabaseAdmin.from("code_submissions")
         .select("question_id, passed_tests, total_tests, score_percent, results, created_at")
         .eq("assessment_id", s.assessmentId).eq("mode", "submit").in("question_id", codingIds)
+        .eq("attempt_number", Math.max((participantResult.data?.attempt_count ?? 0) + 1, (keyResult.data?.attempt_count ?? 0) + 1))
         .order("created_at", { ascending: false }).limit(1000);
       const identity = [s.participantId ? `participant_id.eq.${s.participantId}` : "", s.accessKeyId ? `access_key_id.eq.${s.accessKeyId}` : ""].filter(Boolean).join(",");
       if (identity) query = query.or(identity);
@@ -1511,10 +1510,11 @@ export const finishAttempt = createServerFn({ method: "POST" })
     const { data: a } = await supabaseAdmin.from("assessments").select("course_id").eq("id", data.assessment_id).maybeSingle();
     const courseId = (a as { course_id?: string } | null)?.course_id ?? null;
     const [participantTimer, keyTimer] = await Promise.all([
-      s.participantId ? supabaseAdmin.from("participants").select("timer_started_at").eq("id", s.participantId).maybeSingle() : Promise.resolve({ data: null }),
-      s.accessKeyId ? supabaseAdmin.from("access_keys").select("timer_started_at").eq("id", s.accessKeyId).maybeSingle() : Promise.resolve({ data: null }),
+      s.participantId ? supabaseAdmin.from("participants").select("timer_started_at, attempt_count").eq("id", s.participantId).maybeSingle() : Promise.resolve({ data: null }),
+      s.accessKeyId ? supabaseAdmin.from("access_keys").select("timer_started_at, attempt_count").eq("id", s.accessKeyId).maybeSingle() : Promise.resolve({ data: null }),
     ]);
     const serverStartedAt = earliestStartedAt([participantTimer.data?.timer_started_at, keyTimer.data?.timer_started_at]);
+    const serverAttemptNumber = Math.max((participantTimer.data?.attempt_count ?? 0) + 1, (keyTimer.data?.attempt_count ?? 0) + 1);
 
     const ids = [...new Set(data.answers.map((a2) => a2.question_id))];
     const chosenMap = new Map(data.answers.map((a2) => [a2.question_id, a2.chosen]));
@@ -1530,6 +1530,7 @@ export const finishAttempt = createServerFn({ method: "POST" })
       let query = supabaseAdmin.from("code_submissions")
         .select("question_id, passed_tests, total_tests, score_percent, created_at")
         .eq("assessment_id", s.assessmentId).eq("mode", "submit").in("question_id", codingIds)
+        .eq("attempt_number", serverAttemptNumber)
         .order("created_at", { ascending: false }).limit(1000);
       const identity = [s.participantId ? `participant_id.eq.${s.participantId}` : "", s.accessKeyId ? `access_key_id.eq.${s.accessKeyId}` : ""].filter(Boolean).join(",");
       if (identity) codeSubmissions = (await query.or(identity)).data ?? [];
@@ -1586,7 +1587,7 @@ export const finishAttempt = createServerFn({ method: "POST" })
       earned_score: earnedScore,
       total,
       blank_count,
-      attempt_number: data.attempt_number,
+      attempt_number: serverAttemptNumber,
       started_at: serverStartedAt,
       details: details as never,
     } as never);
@@ -1594,13 +1595,13 @@ export const finishAttempt = createServerFn({ method: "POST" })
     if (s.participantId) {
       await supabaseAdmin
         .from("participants")
-        .update({ completed: true, attempt_count: data.attempt_number } as never)
+        .update({ completed: true, attempt_count: serverAttemptNumber } as never)
         .eq("id", s.participantId);
     }
     if (s.accessKeyId) {
       await supabaseAdmin
         .from("access_keys")
-        .update({ completed: true, attempt_count: data.attempt_number } as never)
+        .update({ completed: true, attempt_count: serverAttemptNumber } as never)
         .eq("id", s.accessKeyId);
     }
     return { ok: true, score, earned_score: earnedScore, total, blank_count, details };

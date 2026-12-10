@@ -1,0 +1,1 @@
+CREATE INDEX code_submissions_assessment_created_idx ON public.code_submissions (assessment_id, created_at DESC);

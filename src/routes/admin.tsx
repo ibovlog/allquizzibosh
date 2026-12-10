@@ -62,7 +62,7 @@ type AdminQuestion = {
 };
 type CodeSubmission = {
   id: string; question_id: string; assessment_id: string; participant_id: string | null; access_key_id: string | null;
-  seat_number: number; access_key: string | null; source_code: string; mode: "test" | "submit";
+  seat_number: number; access_key: string | null; source_code: string; mode: "test" | "submit"; attempt_number: number;
   passed_tests: number; total_tests: number; score_percent: number; results: CodeTestResult[]; created_at: string;
 };
 type Participant = {
@@ -618,15 +618,16 @@ function exportResultsCsv(rows: AdminResult[], name: string) {
     const t = v == null ? "" : String(v);
     return /[";\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
   };
-  const head = ["Sıra", "Giriş açarı", "Cəhd", "Düzgün", "Səhv", "Boş", "Cəmi", "Faiz", "Başladı", "Bitdi", "Müddət (dəq)"];
+  const head = ["Sıra", "Giriş açarı", "Cəhd", "Tam düz", "Toplanan bal", "Səhv", "Boş", "Cəmi", "Faiz", "Başladı", "Bitdi", "Müddət (dəq)"];
   const lines = rows.map((r) => {
     const blank = r.blank_count ?? 0;
     const wrong = Math.max(0, r.total - r.score - blank);
-    const pct = r.total ? Math.round((r.score / r.total) * 100) : 0;
+    const earned = r.earned_score == null ? r.score : Number(r.earned_score);
+    const pct = r.total ? Math.round((earned / r.total) * 100) : 0;
     const st = r.started_at ? new Date(r.started_at) : null;
     const en = new Date(r.created_at);
     const dur = st ? Math.round((en.getTime() - st.getTime()) / 60000) : "";
-    return [r.seat_number || "", r.access_key ?? "", r.attempt_number, r.score, wrong, blank, r.total, `${pct}%`,
+    return [r.seat_number || "", r.access_key ?? "", r.attempt_number, r.score, earned, wrong, blank, r.total, `${pct}%`,
       st ? st.toLocaleString("az-AZ") : "", en.toLocaleString("az-AZ"), dur].map(esc).join(";");
   });
   const csv = "\uFEFF" + [head.join(";"), ...lines].join("\n");
@@ -1260,7 +1261,11 @@ function ErrorsPanel({ errors, questions, assessmentName, token, onSave, onResol
   );
 }
 
-type ResultDetailRow = { prompt: string; pdf_number: number | null; options: string[]; chosen: number | null; correct: number };
+type ResultDetailRow = {
+  prompt: string; pdf_number: number | null; options: string[]; chosen: number | null; correct: number | null;
+  question_type?: "multiple_choice" | "coding"; programming_language?: ProgrammingLanguage | null;
+  code_submission?: { passed_tests: number; total_tests: number; score_percent: number } | null;
+};
 
 function ProblemsPanel({ reports, questions, assessmentName, token, onSave, onResolve, onDelete, refresh }: {
   reports: ProblemReport[]; questions: AdminQuestion[]; assessmentName: string; token: string;
@@ -1313,10 +1318,54 @@ function ProblemsPanel({ reports, questions, assessmentName, token, onSave, onRe
   );
 }
 
+function CodeSubmissionsPanel({ submissions, questions }: { submissions: CodeSubmission[]; questions: AdminQuestion[] }) {
+  const [open, setOpen] = useState<string | null>(null);
+  if (submissions.length === 0) return <Empty icon={<Code2 />} text="Hələ kod icrası və ya təhvil yoxdur." />;
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 text-sm text-muted-foreground"><History className="h-4 w-4" /> Son {submissions.length} kod icrası</div>
+      {submissions.map((submission) => {
+        const question = questions.find((item) => item.id === submission.question_id);
+        const expanded = open === submission.id;
+        return (
+          <div key={submission.id} className="rounded-2xl border border-border bg-card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-semibold text-foreground">
+                  {submission.seat_number ? `Sıra #${submission.seat_number}` : submission.access_key ?? "İştirakçı"} · {submission.passed_tests}/{submission.total_tests} test · {Number(submission.score_percent)}%
+                </p>
+                <p className="mt-1 truncate text-sm text-muted-foreground">{question?.prompt ?? "Silinmiş sual"}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {question?.programming_language ? LANGUAGE_LABELS[question.programming_language] : "Kod"} · Cəhd {submission.attempt_number} · {submission.mode === "submit" ? "Yekun təhvil" : "Açıq test"} · {new Date(submission.created_at).toLocaleString("az-AZ")}
+                </p>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => setOpen(expanded ? null : submission.id)} className="rounded-lg">{expanded ? "Gizlət" : "Kodu və nəticəni gör"}</Button>
+            </div>
+            {expanded && (
+              <div className="mt-4 space-y-3 border-t border-border pt-4">
+                <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-background p-4 font-mono text-xs leading-5 text-foreground">{submission.source_code}</pre>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {submission.results.map((test) => (
+                    <div key={`${submission.id}-${test.index}`} className="rounded-lg border border-border p-3 text-xs">
+                      <p className={cn("font-semibold", test.passed ? "text-success" : "text-destructive")}>{test.is_hidden ? "Gizli" : "Açıq"} test {test.index + 1}: {test.passed ? "Keçdi" : "Keçmədi"}</p>
+                      {!test.is_hidden && <p className="mt-1 text-muted-foreground">Giriş: {test.input || "—"} · Gözlənilən: {test.expected_output || "—"} · Nəticə: {test.actual_output || "—"}</p>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function ResultRow({ r }: { r: AdminResult }) {
   const [open, setOpen] = useState(false);
   const details = Array.isArray(r.details) ? (r.details as ResultDetailRow[]) : null;
-  const pct = Math.round((r.score / Math.max(r.total, 1)) * 100);
+  const earned = r.earned_score == null ? r.score : Number(r.earned_score);
+  const pct = Math.round((earned / Math.max(r.total, 1)) * 100);
   const blank = r.blank_count ?? 0;
   const wrong = r.total - r.score - blank;
   return (
@@ -1326,7 +1375,7 @@ function ResultRow({ r }: { r: AdminResult }) {
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary/10 text-lg font-bold text-primary">{r.seat_number || (r.access_key ? "🔑" : "—")}</div>
           <div>
             <p className="font-semibold text-foreground">
-              Cəhd {r.attempt_number} · {r.score}/{r.total} · {pct}%
+              Cəhd {r.attempt_number} · {formatEarnedScore(earned)}/{r.total} bal · {pct}%
             </p>
             <p className="text-xs text-muted-foreground">
               Düz {r.score} · Səhv {wrong} · Boş {blank}
@@ -1343,13 +1392,20 @@ function ResultRow({ r }: { r: AdminResult }) {
       {open && details && (
         <div className="mt-4 space-y-2 border-t border-border pt-4">
           {details.map((d, i) => {
-            const ok = d.chosen === d.correct;
+            const coding = d.question_type === "coding";
+            const ok = coding ? d.code_submission?.score_percent === 100 : d.chosen === d.correct;
             return (
               <div key={i} className="rounded-lg border border-border p-3 text-sm">
                 <p className="font-medium text-foreground">{i + 1}. {d.pdf_number != null && <span className="mr-1 text-xs text-muted-foreground">PDF #{d.pdf_number}</span>}{d.prompt}</p>
-                <p className={cn("mt-1", ok ? "text-success" : "text-destructive")}>
-                  {ok ? "Doğru" : "Səhv"} — Sizin: {d.chosen != null ? `${String.fromCharCode(65 + d.chosen)}. ${d.options[d.chosen] ?? "?"}` : "—"} · Doğru: {String.fromCharCode(65 + d.correct)}. {d.options[d.correct] ?? "?"}
-                </p>
+                {coding ? (
+                  <p className={cn("mt-1", ok ? "text-success" : "text-destructive")}>
+                    Kod nəticəsi: {d.code_submission ? `${d.code_submission.passed_tests}/${d.code_submission.total_tests} test · ${d.code_submission.score_percent}%` : "Təhvil verilməyib"}
+                  </p>
+                ) : (
+                  <p className={cn("mt-1", ok ? "text-success" : "text-destructive")}>
+                    {ok ? "Doğru" : "Səhv"} — Sizin: {d.chosen != null ? `${String.fromCharCode(65 + d.chosen)}. ${d.options[d.chosen] ?? "?"}` : "—"} · Doğru: {d.correct != null ? `${String.fromCharCode(65 + d.correct)}. ${d.options[d.correct] ?? "?"}` : "—"}
+                  </p>
+                )}
               </div>
             );
           })}

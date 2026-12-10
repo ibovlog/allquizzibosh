@@ -27,6 +27,11 @@ export async function fetchQuestions(assessmentId: string): Promise<QuizQuestion
     ...q,
     options: Array.isArray(q.options) ? (q.options as string[]) : [],
     pdf_number: q.pdf_number ?? null,
+    question_type: "multiple_choice" as const,
+    programming_language: null,
+    starter_code: null,
+    execution_timeout_ms: 20000,
+    public_test_cases: [],
   }));
 }
 

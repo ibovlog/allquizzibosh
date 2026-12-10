@@ -36,6 +36,20 @@
       "when": 1796570373464,
       "tag": "0004_add_coding_questions",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796933804125,
+      "tag": "0005_index_code_submission_assessments",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796933894606,
+      "tag": "0006_track_code_submission_attempts",
+      "breakpoints": true
     }
   ]
 }

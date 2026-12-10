@@ -42,10 +42,10 @@ export const runCodeQuestion = createServerFn({ method: "POST" })
         .select("id, assessment_id, course_id, question_type, programming_language, execution_timeout_ms")
         .eq("id", data.question_id).eq("assessment_id", session.assessmentId).maybeSingle(),
       session.participantId
-        ? supabaseAdmin.from("participants").select("id, seat_number, blocked, completed").eq("id", session.participantId).maybeSingle()
+        ? supabaseAdmin.from("participants").select("id, seat_number, blocked, completed, attempt_count").eq("id", session.participantId).maybeSingle()
         : Promise.resolve({ data: null }),
       session.accessKeyId
-        ? supabaseAdmin.from("access_keys").select("id, key_code, blocked, completed").eq("id", session.accessKeyId).maybeSingle()
+        ? supabaseAdmin.from("access_keys").select("id, key_code, blocked, completed, attempt_count").eq("id", session.accessKeyId).maybeSingle()
         : Promise.resolve({ data: null }),
     ]);
     if (!question || question.question_type !== "coding" || !question.programming_language) throw new Error("Kod sualı tapılmadı.");
@@ -115,6 +115,7 @@ export const runCodeQuestion = createServerFn({ method: "POST" })
       access_key_id: session.accessKeyId,
       seat_number: participant?.seat_number ?? 0,
       access_key: key?.key_code ?? null,
+      attempt_number: Math.max((participant?.attempt_count ?? 0) + 1, (key?.attempt_count ?? 0) + 1),
       source_code: data.source_code,
       mode: data.mode,
       passed_tests: passedTests,

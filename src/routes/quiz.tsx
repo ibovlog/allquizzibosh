@@ -7,6 +7,9 @@ import { ExamGuard, type ExamSecurity } from "@/components/ExamGuard";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { saveProgress, checkBlocked, getQuizQuestions, reportProblem, finishAttempt } from "@/lib/quiz.functions";
+import { runCodeQuestion } from "@/lib/code.functions";
+import { CodeQuestion } from "@/components/CodeQuestion";
+import { DEFAULT_STARTER_CODE, formatEarnedScore, type CodeRunResult } from "@/lib/code-runner";
 import { remainingExamSeconds } from "@/lib/exam-timer";
 import {
   shuffle,
@@ -60,12 +63,14 @@ function QuizPage() {
   const loadQuestions = useServerFn(getQuizQuestions);
   const sendReport = useServerFn(reportProblem);
   const finalize = useServerFn(finishAttempt);
+  const executeCode = useServerFn(runCodeQuestion);
 
   const [config, setConfig] = useState<Config | null>(null);
   const [questions, setQuestions] = useState<QuizQuestion[] | null>(null);
   const [optionOrders, setOptionOrders] = useState<Record<string, number[]>>({});
   const [result, setResult] = useState<{
     score: number;
+    earned_score: number;
     total: number;
     blank_count: number;
     details: ResultDetail[];
@@ -73,6 +78,9 @@ function QuizPage() {
   const [loadError, setLoadError] = useState("");
   const [current, setCurrent] = useState(0);
   const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [codeAnswers, setCodeAnswers] = useState<Record<string, string>>({});
+  const [codeResults, setCodeResults] = useState<Record<string, CodeRunResult>>({});
+  const [codeRunning, setCodeRunning] = useState<{ questionId: string; mode: "test" | "submit" } | null>(null);
   const [finished, setFinished] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -88,7 +96,7 @@ function QuizPage() {
     }
     const cfg = JSON.parse(raw) as Config;
     setConfig(cfg);
-    setAnswers(cfg.resumeAnswers ?? {});
+    setAnswers(Object.fromEntries(Object.entries(cfg.resumeAnswers ?? {}).filter((entry): entry is [string, number] => typeof entry[1] === "number")));
     loadQuestions({ data: { student_token: cfg.studentToken } })
       .then((all) => {
         if (all.length === 0) {
@@ -110,9 +118,8 @@ function QuizPage() {
           if (cfg.rangeStart != null && cfg.rangeEnd != null) {
             pool = all.filter(
               (q) =>
-                q.pdf_number != null &&
-                q.pdf_number >= cfg.rangeStart! &&
-                q.pdf_number <= cfg.rangeEnd!,
+                q.pdf_number == null ||
+                (q.pdf_number >= cfg.rangeStart! && q.pdf_number <= cfg.rangeEnd!),
             );
             if (pool.length === 0) pool = all;
           }
@@ -146,6 +153,15 @@ function QuizPage() {
             orders[q.id] = q.options.map((_, i) => i);
           });
         }
+        const initialCode: Record<string, string> = {};
+        const initialResults: Record<string, CodeRunResult> = {};
+        for (const question of ordered) {
+          if (question.question_type !== "coding" || !question.programming_language) continue;
+          initialCode[question.id] = question.saved_code ?? question.starter_code ?? DEFAULT_STARTER_CODE[question.programming_language];
+          if (question.submission) initialResults[question.id] = question.submission;
+        }
+        setCodeAnswers(initialCode);
+        setCodeResults(initialResults);
         setOptionOrders(orders);
         setQuestions(ordered);
         setCurrent(Math.min(cfg.resumeIndex ?? 0, Math.max(0, ordered.length - 1)));
@@ -212,17 +228,18 @@ function QuizPage() {
           access_key_id: config.accessKeyId,
           current_index: current,
           answers,
+          code_answers: codeAnswers,
         },
       }).catch(() => {});
     }, 800);
     return () => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
     };
-  }, [answers, current, config, finished, questions, persist]);
+  }, [answers, codeAnswers, current, config, finished, questions, persist]);
 
   const unanswered = useMemo(
-    () => (questions ? questions.filter((q) => answers[q.id] === undefined).length : 0),
-    [questions, answers],
+    () => (questions ? questions.filter((q) => q.question_type === "coding" ? codeResults[q.id]?.mode !== "submit" : answers[q.id] === undefined).length : 0),
+    [questions, answers, codeResults],
   );
 
   const finishRef = useRef<() => void>(() => {});
@@ -282,6 +299,7 @@ function QuizPage() {
       });
       setResult({
         score: res.score,
+        earned_score: Number(res.earned_score ?? res.score),
         total: res.total,
         blank_count: res.blank_count,
         details: res.details as ResultDetail[],
@@ -299,6 +317,40 @@ function QuizPage() {
   }
 
   finishRef.current = () => { void doFinish(); };
+
+  async function runCurrentCode(mode: "test" | "submit") {
+    if (!config || !q || q.question_type !== "coding") return;
+    const sourceCode = codeAnswers[q.id] ?? "";
+    if (!sourceCode.trim()) { toast.error("Əvvəlcə kodunuzu yazın."); return; }
+    setCodeRunning({ questionId: q.id, mode });
+    try {
+      const response = await executeCode({ data: {
+        student_token: config.studentToken,
+        question_id: q.id,
+        source_code: sourceCode,
+        mode,
+      } });
+      setCodeResults((previous) => ({ ...previous, [q.id]: {
+        mode: response.mode,
+        passed_tests: response.passed_tests,
+        total_tests: response.total_tests,
+        score_percent: Number(response.score_percent),
+        results: response.results,
+        created_at: response.created_at,
+      } }));
+      if (response.results.some((test) => test.status === "service_error")) {
+        toast.warning("Bəzi testlər işə salınmadı. Pulsuz icra xidməti yüklənib; yenidən cəhd edin.");
+      } else if (mode === "submit") {
+        toast.success(`Kod təhvil alındı: ${response.passed_tests}/${response.total_tests} test, ${response.score_percent}%.`);
+      } else {
+        toast.info(`Açıq testlər: ${response.passed_tests}/${response.total_tests} keçdi.`);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Kod işə salınmadı. Yenidən cəhd edin.");
+    } finally {
+      setCodeRunning(null);
+    }
+  }
 
   async function submitReport() {
     if (!config || !questions) return;
@@ -343,12 +395,12 @@ function QuizPage() {
   }
 
   if (finished && result) {
-    const { score, total, blank_count: blank, details } = result;
-    const pct = total > 0 ? Math.round((score / total) * 100) : 0;
+    const { score, earned_score: earnedScore, total, blank_count: blank, details } = result;
+    const pct = total > 0 ? Math.round((earnedScore / total) * 100) : 0;
     const wrong = total - score - blank;
     const reviewList = details
       .map((d, idx) => ({ d, idx }))
-      .filter(({ d }) => d.chosen !== d.correct);
+      .filter(({ d }) => d.question_type === "coding" ? d.code_submission?.score_percent !== 100 : d.chosen !== d.correct);
     return (
       <main className="min-h-screen bg-background">
         <div className="mx-auto max-w-2xl px-4 py-8">
@@ -362,14 +414,14 @@ function QuizPage() {
               {config.seat ? ` · Sıra nömrəsi: ${config.seat}` : ""} · Cəhd {config.attemptNumber}
             </p>
             <div className="mt-6 text-5xl font-bold text-primary">
-              {score}
-              <span className="text-2xl text-muted-foreground">/{total}</span>
+              {formatEarnedScore(earnedScore)}
+              <span className="text-2xl text-muted-foreground">/{total} bal</span>
             </div>
             <p className="mt-2 text-sm font-medium text-muted-foreground">{pct}% düzgün</p>
             <div className="mt-5 grid grid-cols-3 gap-2 text-sm">
               <div className="rounded-xl border border-success/40 bg-success/10 p-3">
                 <p className="text-lg font-bold text-success">{score}</p>
-                <p className="text-xs text-muted-foreground">Düz</p>
+                <p className="text-xs text-muted-foreground">Tam düz</p>
               </div>
               <div className="rounded-xl border border-destructive/40 bg-destructive/10 p-3">
                 <p className="text-lg font-bold text-destructive">{wrong}</p>
@@ -392,7 +444,7 @@ function QuizPage() {
             {reviewList.map(({ d, idx }) => {
               const i = idx;
               const chosen = d.chosen;
-              const ok = chosen === d.correct;
+              const ok = d.question_type === "coding" ? d.code_submission?.score_percent === 100 : chosen === d.correct;
               return (
                 <div key={i} className="rounded-2xl border border-border bg-card p-5">
                   <div className="flex items-start justify-between gap-2">
@@ -405,29 +457,37 @@ function QuizPage() {
                     </div>
                   </div>
                   <div className="mt-3 space-y-2">
-                    {d.options.map((o, oi) => {
-                      const isCorrect = oi === d.correct;
-                      const isChosen = oi === chosen;
-                      return (
-                        <div
-                          key={oi}
-                          className={cn(
-                            "rounded-lg border px-3 py-2 text-sm",
-                            isCorrect
-                              ? "border-success/50 bg-success/10 font-medium text-success"
-                              : isChosen
-                                ? "border-destructive/50 bg-destructive/10 text-destructive"
-                                : "border-border text-muted-foreground",
-                          )}
-                        >
-                          {String.fromCharCode(65 + oi)}. {o}
-                          {isChosen && !isCorrect && " — sizin cavabınız"}
-                          {isCorrect && " — doğru cavab"}
-                        </div>
-                      );
-                    })}
-                    {chosen === null && (
-                      <p className="text-xs font-medium text-muted-foreground">Cavablanmayıb</p>
+                    {d.question_type === "coding" ? (
+                      <div className={cn("rounded-lg border px-3 py-2 text-sm", ok ? "border-success/50 bg-success/10 text-success" : "border-border bg-secondary/40 text-foreground")}>
+                        {d.code_submission
+                          ? `${d.programming_language?.toUpperCase() ?? "Kod"} · ${d.code_submission.passed_tests}/${d.code_submission.total_tests} test keçdi · ${d.code_submission.score_percent}%`
+                          : "Kod təhvil verilməyib"}
+                      </div>
+                    ) : (
+                      <>
+                        {d.options.map((o, oi) => {
+                          const isCorrect = oi === d.correct;
+                          const isChosen = oi === chosen;
+                          return (
+                            <div
+                              key={oi}
+                              className={cn(
+                                "rounded-lg border px-3 py-2 text-sm",
+                                isCorrect
+                                  ? "border-success/50 bg-success/10 font-medium text-success"
+                                  : isChosen
+                                    ? "border-destructive/50 bg-destructive/10 text-destructive"
+                                    : "border-border text-muted-foreground",
+                              )}
+                            >
+                              {String.fromCharCode(65 + oi)}. {o}
+                              {isChosen && !isCorrect && " — sizin cavabınız"}
+                              {isCorrect && " — doğru cavab"}
+                            </div>
+                          );
+                        })}
+                        {chosen === null && <p className="text-xs font-medium text-muted-foreground">Cavablanmayıb</p>}
+                      </>
                     )}
                   </div>
                 </div>
@@ -457,7 +517,7 @@ function QuizPage() {
         active={!finished}
         onTerminate={terminateCheat}
       />
-      <div className="mx-auto max-w-2xl px-4 py-8">
+      <div className="mx-auto max-w-4xl px-4 py-8">
         {messages.length > 0 && (
           <div
             className={cn(
@@ -496,34 +556,47 @@ function QuizPage() {
         </div>
 
         <div className="rounded-3xl border border-border bg-card p-6 sm:p-8" style={{ boxShadow: "var(--shadow-card)" }}>
-          <h2 className="text-xl font-semibold leading-relaxed text-foreground">{q.prompt}</h2>
-          <div className="mt-6 space-y-3">
-            {q.options.map((opt, i) => {
-              const active = selected === i;
-              return (
-                <button
-                  key={i}
-                  onClick={() => setAnswers((a) => ({ ...a, [q.id]: i }))}
-                  className={cn(
-                    "flex w-full items-center gap-3 rounded-2xl border p-4 text-left text-base transition-all",
-                    active
-                      ? "border-primary bg-primary/5 text-foreground"
-                      : "border-border bg-card text-foreground hover:border-primary/40 hover:bg-secondary/50",
-                  )}
-                >
-                  <span
+          <h2 className="whitespace-pre-wrap text-xl font-semibold leading-relaxed text-foreground">{q.prompt}</h2>
+          {q.question_type === "coding" && q.programming_language ? (
+            <CodeQuestion
+              questionId={q.id}
+              language={q.programming_language}
+              code={codeAnswers[q.id] ?? ""}
+              publicTests={q.public_test_cases}
+              result={codeResults[q.id]}
+              running={codeRunning?.questionId === q.id ? codeRunning.mode : null}
+              onCodeChange={(code) => setCodeAnswers((previous) => ({ ...previous, [q.id]: code }))}
+              onRun={runCurrentCode}
+            />
+          ) : (
+            <div className="mt-6 space-y-3">
+              {q.options.map((opt, i) => {
+                const active = selected === i;
+                return (
+                  <button
+                    key={i}
+                    onClick={() => setAnswers((a) => ({ ...a, [q.id]: i }))}
                     className={cn(
-                      "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-sm font-semibold",
-                      active ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground",
+                      "flex w-full items-center gap-3 rounded-2xl border p-4 text-left text-base transition-all",
+                      active
+                        ? "border-primary bg-primary/5 text-foreground"
+                        : "border-border bg-card text-foreground hover:border-primary/40 hover:bg-secondary/50",
                     )}
                   >
-                    {active ? <CheckCircle2 className="h-5 w-5" /> : String.fromCharCode(65 + i)}
-                  </span>
-                  <span>{opt}</span>
-                </button>
-              );
-            })}
-          </div>
+                    <span
+                      className={cn(
+                        "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border text-sm font-semibold",
+                        active ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground",
+                      )}
+                    >
+                      {active ? <CheckCircle2 className="h-5 w-5" /> : String.fromCharCode(65 + i)}
+                    </span>
+                    <span>{opt}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Prev / Next directly under the question */}
@@ -559,7 +632,7 @@ function QuizPage() {
         <div className="mt-5 grid grid-cols-6 gap-2 sm:grid-cols-10">
           {questions.map((qq, i) => {
             const isCurrent = i === current;
-            const answered = answers[qq.id] !== undefined;
+            const answered = qq.question_type === "coding" ? codeResults[qq.id]?.mode === "submit" : answers[qq.id] !== undefined;
             return (
               <button
                 key={qq.id}
