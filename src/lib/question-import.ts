@@ -8,6 +8,7 @@ export type ImportedQuestion = {
 export type QuestionImportResult = {
   questions: ImportedQuestion[];
   errors: string[];
+  coding?: import("./coding-import").CodingImportResult;
 };
 
 export const QUESTION_TEMPLATE_HEADERS = [
@@ -204,8 +205,13 @@ export async function parseQuestionFile(file: File): Promise<QuestionImportResul
   try {
     if (name.endsWith(".xlsx")) {
       const { readSheet } = await import("read-excel-file/browser");
-      const rows = await readSheet(file);
-      return parseQuestionRows(rows as unknown[][]);
+      const rows = (await readSheet(file)) as unknown[][];
+      const { isCodingTemplate, parseCodingRows } = await import("./coding-import");
+      if (isCodingTemplate(rows)) {
+        const coding = parseCodingRows(rows);
+        return { questions: [], errors: coding.errors, coding };
+      }
+      return parseQuestionRows(rows);
     }
     if (name.endsWith(".csv")) return parseQuestionRows(parseCsvRows(await file.text()));
     return { questions: [], errors: ["Yalnız .xlsx və ya .csv faylı seçin."] };

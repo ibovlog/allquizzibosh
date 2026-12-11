@@ -752,6 +752,89 @@ export const importQuestions = createServerFn({ method: "POST" })
     return { ok: true, count: rows.length };
   });
 
+// --- Coding-task template import ------------------------------------------
+export const importCodingQuestions = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) =>
+    z.object({
+      token: tok,
+      assessment_id: z.string().uuid(),
+      source_file: z.string().trim().min(1).max(255),
+      replace: z.boolean().default(false),
+      questions: z.array(z.object({
+        number: z.number().int().min(1).nullable(),
+        prompt: z.string().trim().min(1).max(10000),
+        programming_language: z.enum(["python", "java", "cpp"]),
+        starter_code: z.string().max(50000),
+        solution_code: z.string().min(1).max(50000),
+        test_cases: z.array(z.object({
+          input: z.string().max(5000),
+          expected_output: z.string().max(5000).nullable(),
+          is_hidden: z.boolean(),
+        })).min(2).max(10),
+      })).min(1).max(200),
+    }).parse(input),
+  )
+  .handler(async ({ data }) => {
+    const { requireCourse } = await import("@/lib/tenant.server");
+    const { executeCode } = await import("@/lib/code-execution.server");
+    const { courseId, supabaseAdmin } = await requireCourse(data.token);
+    const { data: assessment } = await supabaseAdmin
+      .from("assessments").select("id").eq("id", data.assessment_id).eq("course_id", courseId).maybeSingle();
+    if (!assessment) throw new Error("FORBIDDEN");
+
+    // Fill missing expected outputs by running the teacher's solution server-side.
+    const prepared = [];
+    for (const [qi, q] of data.questions.entries()) {
+      const tests = [];
+      for (const t of q.test_cases) {
+        let expected = t.expected_output;
+        if (expected == null) {
+          const run = await executeCode(q.programming_language, q.solution_code, t.input, 10000);
+          if (run.compileFailed || run.timedOut || run.exitCode !== 0) {
+            throw new Error(`Tapşırıq ${q.number ?? qi + 1}: düzgün kod işləmədi, çıxışı hesablamaq olmadı. ${run.stderr.slice(0, 300)}`);
+          }
+          expected = run.stdout;
+        }
+        tests.push({ input: t.input, expected_output: expected.replace(/\s+$/, ""), is_hidden: t.is_hidden });
+      }
+      prepared.push({ q, tests });
+    }
+
+    let startPosition = 0;
+    if (data.replace) {
+      const { error } = await supabaseAdmin.from("questions").delete()
+        .eq("assessment_id", data.assessment_id).eq("course_id", courseId);
+      if (error) throw new Error(error.message);
+    } else {
+      const { data: last } = await supabaseAdmin.from("questions").select("position")
+        .eq("assessment_id", data.assessment_id).eq("course_id", courseId)
+        .order("position", { ascending: false }).limit(1).maybeSingle();
+      startPosition = (last?.position ?? -1) + 1;
+    }
+    for (const [index, { q, tests }] of prepared.entries()) {
+      const { data: row, error } = await supabaseAdmin.from("questions").insert({
+        course_id: courseId,
+        assessment_id: data.assessment_id,
+        prompt: q.prompt,
+        options: [],
+        correct_index: 0,
+        question_type: "coding",
+        programming_language: q.programming_language,
+        starter_code: q.starter_code || null,
+        execution_timeout_ms: 10000,
+        pdf_number: q.number,
+        position: startPosition + index,
+        source_file: data.source_file,
+      } as never).select("id").single();
+      if (error || !row) throw new Error(error?.message ?? "Sual yazılmadı.");
+      const { error: testError } = await supabaseAdmin.from("coding_test_cases").insert(tests.map((t, position) => ({
+        ...t, question_id: (row as { id: string }).id, course_id: courseId, position,
+      })) as never);
+      if (testError) throw new Error(testError.message);
+    }
+    return { ok: true, count: prepared.length };
+  });
+
 // --- Clear results ---------------------------------------------------------
 export const clearResults = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) => z.object({ token: tok, assessment_id: z.string().uuid().optional() }).parse(input))

@@ -16,7 +16,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
-  adminLogin, getAdminData, extractQuiz, importQuestions, clearQuestions, clearResults,
+  adminLogin, getAdminData, extractQuiz, importQuestions, importCodingQuestions, clearQuestions, clearResults,
   createAssessment, updateAssessment, deleteAssessment, saveQuestion, deleteQuestion,
   setParticipantBlocked, resetParticipant, deleteParticipant, sendMessage,
   createAccessKeys, setAccessKeyBlocked, resetAccessKey, deleteAccessKey,
@@ -27,6 +27,7 @@ import {
 import { docxToText } from "@/lib/quiz-client";
 import { pdfToImages } from "@/lib/pdf-to-images";
 import { downloadQuestionTemplate, parseQuestionFile, type QuestionImportResult } from "@/lib/question-import";
+import type { CodingImportResult } from "@/lib/coding-import";
 import { DEFAULT_STARTER_CODE, LANGUAGE_LABELS, formatEarnedScore, type CodeTestResult, type CodingTestCaseInput, type ProgrammingLanguage } from "@/lib/code-runner";
 
 export const Route = createFileRoute("/admin")({
@@ -746,7 +747,9 @@ function SpreadsheetImporter({ assessmentId, token, existingCount, refresh }: {
   assessmentId: string; token: string; existingCount: number; refresh: () => Promise<void>;
 }) {
   const runImport = useServerFn(importQuestions);
+  const runCodingImport = useServerFn(importCodingQuestions);
   const [result, setResult] = useState<QuestionImportResult | null>(null);
+  const [coding, setCoding] = useState<CodingImportResult | null>(null);
   const [fileName, setFileName] = useState("");
   const [replace, setReplace] = useState(false);
   const [reading, setReading] = useState(false);
@@ -760,6 +763,15 @@ function SpreadsheetImporter({ assessmentId, token, existingCount, refresh }: {
     setReading(true);
     setFileName(file.name);
     const parsed = await parseQuestionFile(file);
+    if (parsed.coding) {
+      setCoding(parsed.coding);
+      setResult({ questions: [], errors: parsed.coding.errors });
+      setReading(false);
+      if (parsed.coding.errors.length > 0) toast.error("Faylda düzəldilməli sətirlər var.");
+      else toast.success(`${parsed.coding.questions.length} kod tapşırığı hazırdır.`);
+      return;
+    }
+    setCoding(null);
     setResult(parsed);
     setReading(false);
     if (parsed.errors.length > 0) toast.error("Faylda düzəldilməli sətirlər var.");
@@ -767,6 +779,20 @@ function SpreadsheetImporter({ assessmentId, token, existingCount, refresh }: {
   }
 
   async function submit() {
+    if (coding) {
+      if (coding.errors.length > 0 || coding.questions.length === 0) return;
+      if (replace && existingCount > 0 && !confirm(`${existingCount} mövcud sual silinib ${coding.questions.length} kod tapşırığı ilə əvəz olunacaq. Davam edilsin?`)) return;
+      setSaving(true);
+      try {
+        const response = await runCodingImport({ data: { token, assessment_id: assessmentId, source_file: fileName, replace, questions: coding.questions } });
+        await refresh();
+        toast.success(`${response.count} kod tapşırığı əlavə olundu.`);
+        setResult(null); setCoding(null); setFileName("");
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Tapşırıqlar yüklənmədi.");
+      } finally { setSaving(false); }
+      return;
+    }
     if (!result || result.questions.length === 0 || result.errors.length > 0) return;
     if (replace && existingCount > 0 && !confirm(`${existingCount} mövcud sual silinib ${result.questions.length} yeni sualla əvəz olunacaq. Davam edilsin?`)) return;
     setSaving(true);
@@ -790,7 +816,7 @@ function SpreadsheetImporter({ assessmentId, token, existingCount, refresh }: {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="flex items-center gap-2 text-base font-semibold text-foreground"><FileSpreadsheet className="h-5 w-5 text-primary" /> Excel / CSV ilə yüklə</h3>
-          <p className="mt-1 text-sm text-muted-foreground">AI olmadan, şablondakı sualları dəqiq və dərhal əlavə edin.</p>
+          <p className="mt-1 text-sm text-muted-foreground">AI olmadan, şablondakı sualları dəqiq və dərhal əlavə edin. Kod tapşırıqları şablonu (Dil, Düzgün kod, Gizli testlər) avtomatik tanınır.</p>
         </div>
         <Button variant="outline" size="sm" disabled={downloading} className="rounded-lg" onClick={async () => {
           setDownloading(true);
@@ -822,6 +848,19 @@ function SpreadsheetImporter({ assessmentId, token, existingCount, refresh }: {
             </div>
           ) : (
             <>
+              {coding ? (
+                <>
+                  <p className="text-sm font-semibold text-success">{coding.questions.length} kod tapşırığı yoxlamadan keçdi</p>
+                  <div className="mt-3 space-y-2">
+                    {coding.questions.slice(0, 8).map((q, i) => (
+                      <p key={i} className="truncate text-sm text-muted-foreground">
+                        {q.number ?? i + 1}. {q.prompt.split("\n")[0]?.replace(/^##\s*/, "")} <span className="font-medium text-primary">({q.programming_language}, {q.test_cases.filter((t) => t.is_hidden).length} gizli test)</span>
+                      </p>
+                    ))}
+                    <p className="text-xs text-muted-foreground">Boş çıxışlar yükləmə zamanı düzgün kodla hesablanacaq.</p>
+                  </div>
+                </>
+              ) : <>
               <p className="text-sm font-semibold text-success">{result.questions.length} sual yoxlamadan keçdi</p>
               <div className="mt-3 space-y-2">
                 {result.questions.slice(0, 5).map((question, index) => (
@@ -831,14 +870,15 @@ function SpreadsheetImporter({ assessmentId, token, existingCount, refresh }: {
                 ))}
                 {result.questions.length > 5 && <p className="text-xs text-muted-foreground">… və daha {result.questions.length - 5} sual</p>}
               </div>
+              </>}
             </>
           )}
           <div className="mt-4 flex gap-2">
-            <Button onClick={submit} disabled={saving || result.errors.length > 0 || result.questions.length === 0} className="rounded-xl">
+            <Button onClick={submit} disabled={saving || result.errors.length > 0 || (coding ? coding.questions.length === 0 : result.questions.length === 0)} className="rounded-xl">
               {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Check className="mr-2 h-4 w-4" />}
               {replace ? "Sualları əvəz et" : "Sualları əlavə et"}
             </Button>
-            <Button variant="outline" onClick={() => { setResult(null); setFileName(""); }} className="rounded-xl">Ləğv et</Button>
+            <Button variant="outline" onClick={() => { setResult(null); setCoding(null); setFileName(""); }} className="rounded-xl">Ləğv et</Button>
           </div>
         </div>
       )}
